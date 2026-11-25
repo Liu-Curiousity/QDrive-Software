@@ -91,6 +91,17 @@ int main(void)
 
   /* USER CODE BEGIN SysInit */
 
+  /* 启用CRS */
+  RCC_CRSInitTypeDef CRSInitStruct = {0};
+  __HAL_RCC_CRS_CLK_ENABLE();
+  CRSInitStruct.Prescaler = RCC_CRS_SYNC_DIV1;
+  CRSInitStruct.Source = RCC_CRS_SYNC_SOURCE_USB;
+  CRSInitStruct.Polarity = RCC_CRS_SYNC_POLARITY_RISING;
+  CRSInitStruct.ReloadValue = __HAL_RCC_CRS_RELOADVALUE_CALCULATE(HSI48_VALUE, 1000U);
+  CRSInitStruct.ErrorLimitValue = RCC_CRS_ERRORLIMIT_DEFAULT;
+  CRSInitStruct.HSI48CalibrationValue = RCC_CRS_HSI48CALIBRATION_DEFAULT;
+  HAL_RCCEx_CRSConfig(&CRSInitStruct);
+
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
