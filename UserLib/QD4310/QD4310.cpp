@@ -167,8 +167,14 @@ auto QD4310::error_detect() -> ErrorCode {
         error_code = static_cast<ErrorCode>(error_code & ~TimeoutError);
     }
     if (Voltage < FOC_ABSOLUTE_MIN_VOLTAGE || Voltage > FOC_ABSOLUTE_MAX_VOLTAGE) {
-        error_code = static_cast<ErrorCode>(error_code | VoltageError);
+        if (voltage_error_count < VOLTAGE_ERROR_DEBOUNCE_COUNT) {
+            ++voltage_error_count;
+        }
+        if (voltage_error_count >= VOLTAGE_ERROR_DEBOUNCE_COUNT) {
+            error_code = static_cast<ErrorCode>(error_code | VoltageError);
+        }
     } else {
+        voltage_error_count = 0;
         error_code = static_cast<ErrorCode>(error_code & ~VoltageError);
     }
     if (!calibrated) {

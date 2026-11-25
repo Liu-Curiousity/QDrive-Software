@@ -179,12 +179,14 @@ protected:
                          STORAGE_ZERO_POS_OK,
     };
 
-    static constexpr uint8_t STORAGE_MAGIC = 0xAA; // 存储器魔术字,储存在0x000
+    static constexpr uint8_t STORAGE_MAGIC = 0xAA;              // 存储器魔术字,储存在0x000
+    static constexpr uint8_t VOLTAGE_ERROR_DEBOUNCE_COUNT = 50; // 1kHz检测，连续异常约50ms后触发
 
-    Storage& storage;         // 存储器
-    float zero_pos{0.0f};     // 位置零点, 单位rad
-    float timeout{0.0f};      // 超时时间, 单位s
-    float timeout_time{0.0f}; // 超时计时器, 单位s
+    Storage& storage;                // 存储器
+    float zero_pos{0.0f};            // 位置零点, 单位rad
+    float timeout{0.0f};             // 超时时间, 单位s
+    float timeout_time{0.0f};        // 超时计时器, 单位s
+    uint16_t voltage_error_count{0}; // 连续电压异常次数，正常时清零
 
     void restore_calibration();
     void load_storage_calibration();
