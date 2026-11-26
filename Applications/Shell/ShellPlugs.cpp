@@ -59,7 +59,7 @@ public:
 
     static void foc_status() {
         print_len("Motor Status:");
-        print_len("  CAN ID       : %03d", qd4310.ID);
+        print_len("  ID           : %03d", qd4310.ID);
         print_len("  Status       : %s", qd4310.started ? "enabled" : "disabled");
         print_len("  CtrlMode     : %s ctrl",
                   qd4310.getCtrlType().type == CtrlType::CurrentCtrl ? CtrlItems[0].name :
@@ -68,7 +68,7 @@ public:
                   qd4310.getCtrlType().type == CtrlType::StepAngleCtrl ? CtrlItems[3].name :
                   qd4310.getCtrlType().type == CtrlType::LowSpeedCtrl ? CtrlItems[4].name : "Unknown");
         print_len("  Current      : %.3f A", qd4310.getCurrent());
-        print_len("  Speed        : %.3f rpm", qd4310.getSpeed());
+        print_len("  Speed        : %.3f rad/s", qd4310.getSpeed());
         print_len("  Angle        : %.3f rad", qd4310.getAngle());
         print_len("  Voltage      : %.3f V", qd4310.getVoltage());
     }
@@ -458,7 +458,7 @@ private:
             }
         },
         {
-            "limit.speed", "Speed limit in rpm", "rpm", "%.3g",
+            "limit.speed", "Speed limit in rad/s", "rad/s", "%.3g",
             [](const Item& self) {
                 if (!qd4310.PID_Angle.output_limit_p)
                     print("no limit");
@@ -482,13 +482,13 @@ private:
             }
         },
         {
-            "can.id", "CAN ID of the motor (0-7)", nullptr, "%03u",
+            "id", "ID of the motor (0-255)", nullptr, "%03u",
             [](const Item& self) {
                 print(self.format, qd4310.ID);
             },
             [](const float value) {
                 if (!qd4310.setID(static_cast<uint8_t>(value))) {
-                    print_len("Invalid CAN ID: %d, must be between 0 and 7", static_cast<int>(value));
+                    print_len("Invalid ID: %d, must be between 0 and 255", static_cast<int>(value));
                     return false;
                 }
                 return true;
@@ -547,7 +547,7 @@ private:
             }
         },
         {
-            "speed", "Set speed", "rpm", "%.3g",
+            "speed", "Set speed", "rad/s", "%.3g",
             nullptr,
             [](const float value) {
                 qd4310.Ctrl({CtrlType::SpeedCtrl, value});
@@ -571,7 +571,7 @@ private:
             }
         },
         {
-            "low_speed", "Set speed by increasing angle", "rpm", "%.3g",
+            "low_speed", "Set speed by increasing angle", "rad/s", "%.3g",
             nullptr,
             [](const float value) {
                 qd4310.Ctrl({CtrlType::LowSpeedCtrl, value});

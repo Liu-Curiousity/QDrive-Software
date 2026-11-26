@@ -49,17 +49,26 @@ extern "C" {
 #define FOC_ABSOLUTE_MAX_VOLTAGE    27.0f   // 绝对最大电压,单位V
 
 /*==========================配置参数==========================*/
-#define FOC_MAX_SPEED               1000.0f // 最大转速,单位rpm
+#define FOC_MAX_SPEED               100.0f  // 最大转速,单位rad/s
 
 #define FOC_CURRENT_KP              8.7f
 #define FOC_CURRENT_KI              17000.0f
 #define FOC_CURRENT_KD              0.0f
-#define FOC_SPEED_KP                3e-3f
-#define FOC_SPEED_KI                0.39f
+#define FOC_SPEED_KP                0.029f
+#define FOC_SPEED_KI                3.7f
 #define FOC_SPEED_KD                0.0f
-#define FOC_ANGLE_KP                1200.0f
+#define FOC_ANGLE_KP                100.0f
 #define FOC_ANGLE_KI                0.0f
 #define FOC_ANGLE_KD                0.0f
+
+/*=========================通信参数==========================*/
+#define MAX_ANGLE                   ((float)(2 * M_PI)) // rad
+#define MAX_STEP_ANGLE              ((float)(2 * M_PI)) // rad
+#define MAX_SPEED                   100.0f              // rad/s
+#define MAX_TORQUE                  0.45f               // Nm
+#define MAX_ACCEL                   5000.0f             // rad/(s^2)
+#define MAX_KP                      2.5f                // Nm/rad
+#define MAX_KD                      0.5f                // Nm/(rad/s)
 
 #ifdef __cplusplus
 }

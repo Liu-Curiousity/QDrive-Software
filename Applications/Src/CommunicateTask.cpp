@@ -31,11 +31,15 @@
 #include <numbers>
 
 #include "FreeRTOS.h"
+#include "QDrive_cfg.h"
 #include "queue.h"
 
 using namespace std;
 
-class RxCommand {
+static constexpr auto CAN_ID_BASE_RX = 0x400;
+static constexpr auto CAN_ID_BASE_TX = 0x500;
+
+class RxPack {
 public:
     enum class PlugType : uint8_t {
         CAN = 0x00,  // CAN总线
@@ -77,34 +81,39 @@ public:
         }
     }
 
+    static constexpr auto PACK_MAX_SIZE = 8;
+
     union RxData {
         struct __attribute__((packed)) {
             CmdType cmd_type; // 命令类型
             int16_t data;     // 命令数据
         } fields;
 
-        uint8_t raw[8]; // 原始数据
+        uint8_t raw[PACK_MAX_SIZE]; // 原始数据
     } rx_data{};
 
     PlugType plug = PlugType::CAN;
 };
 
-union TxData {
-    struct __attribute__((packed)) {
-        uint8_t id;          // 电机ID
-        uint8_t motor_state; // 电机状态
-        uint8_t error_code;  // 错误码(预留)
-        int16_t current;     // Q轴电流
-        int16_t speed;       // 电机转速
-        int16_t angle;       // 电机角度
-        uint8_t crc8;        // CRC8校验
-    } data;
+struct TxPack {
+    static constexpr auto PACK_MAX_SIZE = 8;
 
-    uint8_t raw[10]; // 原始数据
+    uint8_t id; // 电机ID
+    union {
+        struct __attribute__((packed)) {
+            uint8_t motor_state; // 电机状态
+            uint8_t error_code;  // 错误码(预留)
+            int16_t current;     // Q轴电流
+            int16_t speed;       // 电机转速
+            int16_t angle;       // 电机角度
+        } data;
+        uint8_t raw[PACK_MAX_SIZE]; // 原始数据
+    };
+    uint8_t crc8; // CRC8校验
 };
 
 extern QD4310 qd4310;
-uint8_t UART_RxBuffer[sizeof(RxCommand::rx_data) + 2]; // UART接收缓冲区
+uint8_t UART_RxBuffer[sizeof(RxPack::rx_data) + 2]; // UART接收缓冲区
 bool FDCAN_Filter_INIT(FDCAN_HandleTypeDef *hfdcan);
 bool CAN_Transmit(uint8_t length, uint8_t *pdata);
 uint8_t CRC8(const uint8_t *data, uint32_t len, uint8_t polynomial, uint8_t init,
@@ -113,7 +122,7 @@ uint8_t CRC8(const uint8_t *data, uint32_t len, uint8_t polynomial, uint8_t init
 xQueueHandle xQueue1;
 
 void StartCommunicateTask(void *argument) {
-    xQueue1 = xQueueCreate(5, sizeof(RxCommand));
+    xQueue1 = xQueueCreate(5, sizeof(RxPack));
     // 1.等待foc启动
     while (!qd4310.enabled)
         delay(10);
@@ -123,81 +132,81 @@ void StartCommunicateTask(void *argument) {
     HAL_UARTEx_ReceiveToIdle_DMA(&huart3, UART_RxBuffer, sizeof(UART_RxBuffer));
     __HAL_DMA_DISABLE_IT(huart3.hdmarx, DMA_IT_HT); // 关闭DMA半传输中断
 
-    RxCommand rx_command;
+    RxPack rx_command;
     while (true) {
         xQueueReceive(xQueue1, &rx_command, portMAX_DELAY);
-        if (!RxCommand::is_CmdType(rx_command.rx_data.fields.cmd_type)) continue;
+        if (!RxPack::is_CmdType(rx_command.rx_data.fields.cmd_type)) continue;
         qd4310.feedTimeout(); // 喂狗,重置超时计时器
 
         bool status = false;
         switch (rx_command.rx_data.fields.cmd_type) {
-            case RxCommand::CmdType::NOP: // NOP指令,只发送反馈报文
+            case RxPack::CmdType::NOP: // NOP指令,只发送反馈报文
                 status = true;
                 break;
-            case RxCommand::CmdType::Enable: // 使能指令
+            case RxPack::CmdType::Enable: // 使能指令
                 status = qd4310.start();
                 break;
-            case RxCommand::CmdType::Disable: // 失能指令
+            case RxPack::CmdType::Disable: // 失能指令
                 status = qd4310.stop();
                 break;
-            case RxCommand::CmdType::CurrentCtrl: // 电流控制
+            case RxPack::CmdType::CurrentCtrl: // 电流控制
                 status = qd4310.Ctrl({
                     QD4310::CtrlType::CurrentCtrl,
                     rx_command.rx_data.fields.data * 10.0f / INT16_MAX
                 });
                 break;
-            case RxCommand::CmdType::SpeedCtrl: // 速度控制
+            case RxPack::CmdType::SpeedCtrl: // 速度控制
                 status = qd4310.Ctrl({
                     QD4310::CtrlType::SpeedCtrl,
-                    rx_command.rx_data.fields.data * 1000.0f / INT16_MAX
+                    rx_command.rx_data.fields.data * MAX_SPEED / INT16_MAX
                 });
                 break;
-            case RxCommand::CmdType::AngleCtrl: // 角度控制
+            case RxPack::CmdType::AngleCtrl: // 角度控制
                 status = qd4310.Ctrl({
                     QD4310::CtrlType::AngleCtrl,
-                    rx_command.rx_data.fields.data * 2 * numbers::pi_v<float> / UINT16_MAX
+                    rx_command.rx_data.fields.data * MAX_ANGLE / UINT16_MAX
                 });
                 break;
-            case RxCommand::CmdType::LowSpeedCtrl: // 低速控制
+            case RxPack::CmdType::LowSpeedCtrl: // 低速控制
                 status = qd4310.Ctrl({
                     QD4310::CtrlType::LowSpeedCtrl,
-                    rx_command.rx_data.fields.data * 1000.0f / INT16_MAX
+                    rx_command.rx_data.fields.data * MAX_SPEED / INT16_MAX
                 });
                 break;
-            case RxCommand::CmdType::StepAngleCtrl: // 角度步进
+            case RxPack::CmdType::StepAngleCtrl: // 角度步进
                 status = qd4310.Ctrl({
                     QD4310::CtrlType::StepAngleCtrl,
-                    rx_command.rx_data.fields.data * 2 * numbers::pi_v<float> / INT16_MAX
+                    rx_command.rx_data.fields.data * MAX_STEP_ANGLE / INT16_MAX
                 });
                 break;
-            case RxCommand::CmdType::Reboot: // 重启
+            case RxPack::CmdType::Reboot: // 重启
                 status = true;
                 break;
-            case RxCommand::CmdType::SetZeroPos: // 设置零点
+            case RxPack::CmdType::SetZeroPos: // 设置零点
                 status = qd4310.setZeroPosition();
                 break;
             default:
                 status = false;
                 break;
         }
-        static TxData tx_data{};
-        tx_data.data.id = qd4310.ID;
-        tx_data.data.motor_state = qd4310.started | status << 1 |
-                                   static_cast<uint8_t>(qd4310.getCtrlType().type) << 4;  // 电机状态
-        tx_data.data.error_code = qd4310.error_code;                                      // 错误码
-        tx_data.data.current = qd4310.getCurrent() / 10 * INT16_MAX;                      // Q轴电流
-        tx_data.data.speed = qd4310.getSpeed() / 1000 * INT16_MAX;                        // 电机转速
-        tx_data.data.angle = qd4310.getAngle() / (2 * numbers::pi_v<float>) * UINT16_MAX; // 电机角度
-        tx_data.data.crc8 = CRC8(tx_data.raw, sizeof(tx_data.raw) - 1, 0x07, 0x00, 0x00, false, false);
+        static TxPack tx_pack{};
+        tx_pack.id = qd4310.ID;
+        tx_pack.data.motor_state = qd4310.started | status << 1 |
+                                   static_cast<uint8_t>(qd4310.getCtrlType().type) << 4; // 电机状态
+        tx_pack.data.error_code = qd4310.error_code;                                     // 错误码
+        tx_pack.data.current = qd4310.getCurrent() / 10 * INT16_MAX;                     // Q轴电流
+        tx_pack.data.speed = qd4310.getSpeed() / MAX_SPEED * INT16_MAX;                  // 电机转速
+        tx_pack.data.angle = qd4310.getAngle() / MAX_ANGLE * UINT16_MAX;                 // 电机角度
+        tx_pack.crc8 = CRC8(reinterpret_cast<uint8_t *>(&tx_pack), sizeof(tx_pack) - 1, 0x07, 0x00, 0x00, false, false);
         // 根据不同的接口类型发送反馈报文
-        if (rx_command.plug == RxCommand::PlugType::CAN) {
-            CAN_Transmit(sizeof(tx_data.raw) - 2, tx_data.raw + 1);
-        } else if (rx_command.plug == RxCommand::PlugType::UART) {
-            HAL_UART_Transmit_DMA(&huart3, tx_data.raw, sizeof(tx_data.raw));
-        } else if (rx_command.plug == RxCommand::PlugType::PWM) {} else {}
+        if (rx_command.plug == RxPack::PlugType::CAN) {
+            CAN_Transmit(sizeof(tx_pack.raw), tx_pack.raw);
+        } else if (rx_command.plug == RxPack::PlugType::UART) {
+            HAL_UART_Transmit_DMA(&huart3, tx_pack.raw, sizeof(tx_pack.raw));
+        } else if (rx_command.plug == RxPack::PlugType::PWM) {} else {}
 
         // 发送完毕后如果是重启指令则重启设备
-        if (rx_command.rx_data.fields.cmd_type == RxCommand::CmdType::Reboot) {
+        if (rx_command.rx_data.fields.cmd_type == RxPack::CmdType::Reboot) {
             NVIC_SystemReset();
         }
     }
@@ -212,8 +221,8 @@ bool FDCAN_Filter_INIT(FDCAN_HandleTypeDef *hfdcan) {
     Filter.FilterIndex = 0;
     Filter.FilterType = FDCAN_FILTER_RANGE;
     Filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
-    Filter.FilterID1 = 0x400;
-    Filter.FilterID2 = 0x40F;
+    Filter.FilterID1 = CAN_ID_BASE_RX;
+    Filter.FilterID2 = CAN_ID_BASE_RX + UINT8_MAX;
 
     return HAL_FDCAN_ConfigFilter(hfdcan, &Filter) == HAL_OK &&
            HAL_FDCAN_ConfigGlobalFilter(hfdcan, FDCAN_REJECT, FDCAN_REJECT,
@@ -229,13 +238,13 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
     BaseType_t xHigherPriorityTaskWoken = pdFALSE;
     if (hfdcan == &hfdcan1) {
         static FDCAN_RxHeaderTypeDef RxHeader;
-        static RxCommand rx_command{.rx_data = {}, .plug = RxCommand::PlugType::CAN};
+        static RxPack rx_command{.rx_data = {}, .plug = RxPack::PlugType::CAN};
         /*如果FIFO中有数据*/
         while (HAL_FDCAN_GetRxFifoFillLevel(hfdcan, FDCAN_RX_FIFO0)) {
             /*读取数据*/
             if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &RxHeader, rx_command.rx_data.raw) != HAL_OK) break;
             // 如果是自己ID的报文且数据长度匹配,进行处理
-            if (RxHeader.Identifier == 0x400 + qd4310.ID && RxHeader.DataLength == 3) {
+            if (RxHeader.Identifier == CAN_ID_BASE_RX + qd4310.ID && RxHeader.DataLength == 3) {
                 xQueueSendToBackFromISR(xQueue1, &rx_command, &xHigherPriorityTaskWoken);
             }
         }
@@ -259,11 +268,11 @@ void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *hfdcan, uint32_t ErrorSt
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
     BaseType_t xHigherPriorityTaskWoken = pdFALSE;
     if (huart == &huart3) {
-        static RxCommand rx_command{.rx_data = {}, .plug = RxCommand::PlugType::UART};
+        static RxPack rx_command{.rx_data = {}, .plug = RxPack::PlugType::UART};
         // 如果是自己ID的报文、数据长度匹配且CRC8校验通过,进行处理
         // id:1 byte, cmd:1 byte, data:2 bytes, crc8:1 byte
         if (UART_RxBuffer[0] == qd4310.ID && Size == 5 &&
-            CRC8(UART_RxBuffer, 4, 0x07, 0x00, 0x00, false, false) == UART_RxBuffer[4]) {
+            CRC8(UART_RxBuffer, Size - 1, 0x07, 0x00, 0x00, false, false) == UART_RxBuffer[4]) {
             std::copy_n(UART_RxBuffer + 1, 3, rx_command.rx_data.raw);
             xQueueSendToBackFromISR(xQueue1, &rx_command, &xHigherPriorityTaskWoken);
         }
@@ -285,10 +294,10 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
 bool CAN_Transmit(uint8_t length, uint8_t *pdata) {
     /*定义CAN数据包头*/
     static FDCAN_TxHeaderTypeDef TxHeader = {
-        0x500, FDCAN_STANDARD_ID, FDCAN_DATA_FRAME, FDCAN_DLC_BYTES_8, FDCAN_ESI_ACTIVE,
+        CAN_ID_BASE_TX, FDCAN_STANDARD_ID, FDCAN_DATA_FRAME, FDCAN_DLC_BYTES_8, FDCAN_ESI_ACTIVE,
         FDCAN_BRS_OFF, FDCAN_CLASSIC_CAN, FDCAN_NO_TX_EVENTS, 0
     };
-    TxHeader.Identifier = 0x500 + qd4310.ID;
+    TxHeader.Identifier = CAN_ID_BASE_TX + qd4310.ID;
     TxHeader.DataLength = length;
     return HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, pdata) == HAL_OK;
 }

@@ -143,7 +143,7 @@ public:
 
     /**
      * @brief 设置速度和电流限制
-     * @param speed_limit 速度限制,单位rpm
+     * @param speed_limit 速度限制,单位rad/s
      * @param current_limit 电流限制,单位A
      * @return 设置成功返回true,失败返回false
      */

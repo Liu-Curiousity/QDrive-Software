@@ -69,8 +69,8 @@ QD4310 qd4310(FOC_POLE_PAIRS, 5000, 20000,
                   FOC_SPEED_KI,
                   FOC_SPEED_KD,
                   0.0002f, // 5kHz
-                  2.0f,
-                  -2.0f,
+                  0.21f,
+                  -0.21f,
                   FOC_MAX_CURRENT,
                   -FOC_MAX_CURRENT
               ),

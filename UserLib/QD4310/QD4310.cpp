@@ -94,7 +94,6 @@ void QD4310::Ctrl_ISR() {
 }
 
 bool QD4310::setID(const uint8_t id) {
-    if (id > 7) return false; // ID必须在0-7之间
     ID = id;
     return true;
 }
