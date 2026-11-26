@@ -3,8 +3,8 @@
  * @brief       启动shell
  * @details
  * @author      Liu-Curiousity (2675794963@qq.com)
- * @date        2026-5-14
- * @version     V1.1.2
+ * @date        2026-11-26
+ * @version     V1.1.3
  * @note
  * @warning
  * @par         历史版本:
@@ -12,6 +12,7 @@
  *		        V1.1.0创建于2025-7-8
  *		        V1.1.1创建于2026-5-6, 使用sizeof()替换定值shell缓冲区大小, 减少误设置风险
  *		        V1.1.2创建于2026-5-14, 增大LetterShell任务的栈空间分配
+ *		        V1.1.3创建于2026-11-26, 启动shell不再新建task
  * @copyright   (c) 2026 QDrive
  */
 
@@ -20,8 +21,6 @@
 #include "usb_device.h"
 #include "shell_cpp.h"
 #include "retarget/retarget.h"
-#include "FreeRTOS.h"
-#include "task.h"
 
 Shell shell;
 char shellBuffer[256];
@@ -45,13 +44,11 @@ void USB_Disconnected() {
     delay_ms(300);
 }
 
-void StartStartShell(void *argument) {
+void StartLetterShell(void *argument) {
     USB_Disconnected(); //USB重枚举
     MX_USB_Device_Init();
-    delay_ms(100); // 错开RAM使用高峰期
     shell.read = shellRead;
     shell.write = shellWrite;
     shellInit(&shell, shellBuffer, sizeof(shellBuffer));
-    xTaskCreate(shellTask, "LetterShellTask", 512, &shell, osPriorityNormal, nullptr);
-    vTaskDelete(nullptr);
+    shellTask(&shell);
 }

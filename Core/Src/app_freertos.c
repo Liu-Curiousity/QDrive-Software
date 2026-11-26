@@ -68,14 +68,14 @@ osThreadId_t CommunicateTaskHandle;
 const osThreadAttr_t CommunicateTask_attributes = {
   .name = "CommunicateTask",
   .priority = (osPriority_t) osPriorityAboveNormal,
-  .stack_size = 128 * 4
+  .stack_size = 256 * 4
 };
 /* Definitions for StartShell */
 osThreadId_t StartShellHandle;
 const osThreadAttr_t StartShell_attributes = {
-  .name = "StartShell",
+  .name = "LetterStartShell",
   .priority = (osPriority_t) osPriorityNormal,
-  .stack_size = 128 * 4
+  .stack_size = 512 * 4
 };
 
 /* Private function prototypes -----------------------------------------------*/
@@ -127,7 +127,7 @@ void MX_FREERTOS_Init(void) {
   CommunicateTaskHandle = osThreadNew(StartCommunicateTask, NULL, &CommunicateTask_attributes);
 
   /* creation of StartShell */
-  StartShellHandle = osThreadNew(StartStartShell, NULL, &StartShell_attributes);
+  StartShellHandle = osThreadNew(StartLetterShell, NULL, &StartShell_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
     /* add threads, ... */
