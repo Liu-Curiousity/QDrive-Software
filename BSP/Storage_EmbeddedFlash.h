@@ -14,7 +14,6 @@
 #define STORAGE_EMBEDDEDFLASH_H
 
 #include "Storage.h"
-#include "main.h"
 
 class Storage_EmbeddedFlash final : public Storage {
 public:
@@ -23,22 +22,19 @@ public:
 
     void init() override { initialized = true; }
 
-    void write(uint32_t addr, void *buff, uint32_t count) override;
+    bool write(uint32_t addr, void *buff, std::size_t count) override;
 
-    void read(uint32_t addr, void *buff, uint32_t count) override;
+    bool write_items(const WriteItem *items, std::size_t count) override;
+
+    bool read(uint32_t addr, void *buff, std::size_t count) override;
 
 private:
     const uint32_t STORAGE_ADDRESS_BASE; // 存储起始地址
-    inline static uint8_t page_buffer[FLASH_PAGE_SIZE]{};
+    alignas(8) inline static uint8_t page_buffer[FLASH_PAGE_SIZE]{};
 
-    /**
-     * @brief 往页中写入数据
-     * @param page 第几页
-     * @param addr 当前页的相对地址
-     * @param pdata 待写入数据
-     * @param count 写入数据的长度
-     */
-    static void write_page_bytes(uint32_t page, uint32_t addr, const void *pdata, uint32_t count);
+    bool valid_range(uint32_t addr, std::size_t count) const;
+
+    static bool write_page(std::size_t page);
 };
 
 extern Storage_EmbeddedFlash storage;
