@@ -74,11 +74,12 @@ public:
     }
 
     static void foc_config_help() {
-        print_len("Usage: config [--list | CONFIG_PARAM VALUE | key=value]");
+        print_len("Usage: config [--list | CONFIG_PARAM VALUE | key=value | zero_pos]");
         print_len("");
         print_len("Examples:");
         print_len("  config %s 0.1", ConfigItems[0].name);
         print_len("  config %s=0.1", ConfigItems[1].name);
+        print_len("  config zero_pos");
         print_len("  config --help");
         print_len("  config --list");
         print_len("");
@@ -86,6 +87,7 @@ public:
         for (const auto& item : ConfigItems) {
             print_len("  %-18s : %s", item.name, item.description);
         }
+        print_len("  %-18s : Set the current position as zero and store it", "zero_pos");
     }
 
     static void foc_config_list() {

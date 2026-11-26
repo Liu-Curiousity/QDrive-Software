@@ -105,8 +105,8 @@ union TxData {
 
 extern QD4310 qd4310;
 uint8_t UART_RxBuffer[sizeof(RxCommand::rx_data) + 2]; // UART接收缓冲区
-void FDCAN_Filter_INIT(FDCAN_HandleTypeDef *hfdcan);
-void CAN_Transmit(uint8_t length, uint8_t *pdata);
+bool FDCAN_Filter_INIT(FDCAN_HandleTypeDef *hfdcan);
+bool CAN_Transmit(uint8_t length, uint8_t *pdata);
 uint8_t CRC8(const uint8_t *data, uint32_t len, uint8_t polynomial, uint8_t init,
              uint8_t xor_out, bool input_invert, bool output_invert);
 
@@ -206,7 +206,7 @@ void StartCommunicateTask(void *argument) {
 /**
  * @brief CAN外设初始化函数
  * */
-void FDCAN_Filter_INIT(FDCAN_HandleTypeDef *hfdcan) {
+bool FDCAN_Filter_INIT(FDCAN_HandleTypeDef *hfdcan) {
     FDCAN_FilterTypeDef Filter;
     Filter.IdType = FDCAN_STANDARD_ID;
     Filter.FilterIndex = 0;
@@ -215,42 +215,40 @@ void FDCAN_Filter_INIT(FDCAN_HandleTypeDef *hfdcan) {
     Filter.FilterID1 = 0x400;
     Filter.FilterID2 = 0x40F;
 
-    HAL_FDCAN_ConfigFilter(hfdcan, &Filter);
-    HAL_FDCAN_ConfigGlobalFilter(hfdcan, FDCAN_REJECT, FDCAN_REJECT, FDCAN_FILTER_REMOTE, FDCAN_FILTER_REMOTE);
-    HAL_FDCAN_Start(hfdcan);
-    HAL_FDCAN_ActivateNotification(hfdcan, FDCAN_IT_RX_FIFO0_NEW_MESSAGE, 0);
-    HAL_FDCAN_ActivateNotification(hfdcan, FDCAN_IT_BUS_OFF, 0);
+    return HAL_FDCAN_ConfigFilter(hfdcan, &Filter) == HAL_OK &&
+           HAL_FDCAN_ConfigGlobalFilter(hfdcan, FDCAN_REJECT, FDCAN_REJECT,
+                                        FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE) == HAL_OK &&
+           HAL_FDCAN_Start(hfdcan) == HAL_OK &&
+           HAL_FDCAN_ActivateNotification(hfdcan, FDCAN_IT_RX_FIFO0_NEW_MESSAGE | FDCAN_IT_BUS_OFF, 0) == HAL_OK;
 }
 
 /**
  * @brief CAN接收回调函数
  * */
 void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs) {
-    BaseType_t xHigherPriorityTaskWoken;
+    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
     if (hfdcan == &hfdcan1) {
         static FDCAN_RxHeaderTypeDef RxHeader;
         static RxCommand rx_command{.rx_data = {}, .plug = RxCommand::PlugType::CAN};
         /*如果FIFO中有数据*/
-        if (HAL_FDCAN_GetRxFifoFillLevel(hfdcan, FDCAN_RX_FIFO0)) {
+        while (HAL_FDCAN_GetRxFifoFillLevel(hfdcan, FDCAN_RX_FIFO0)) {
             /*读取数据*/
-            HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &RxHeader, rx_command.rx_data.raw);
+            if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &RxHeader, rx_command.rx_data.raw) != HAL_OK) break;
             // 如果是自己ID的报文且数据长度匹配,进行处理
             if (RxHeader.Identifier == 0x400 + qd4310.ID && RxHeader.DataLength == 3) {
                 xQueueSendToBackFromISR(xQueue1, &rx_command, &xHigherPriorityTaskWoken);
-                portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
             }
         }
+        portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
     }
 }
 
 void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *hfdcan, uint32_t ErrorStatusITs) {
     if (hfdcan == &hfdcan1) {
         if ((ErrorStatusITs & FDCAN_IT_BUS_OFF) != RESET) {
-            FDCAN_ProtocolStatusTypeDef protocolStatus = {};
-            HAL_FDCAN_GetProtocolStatus(hfdcan, &protocolStatus);
-            if (protocolStatus.BusOff) {
+            FDCAN_ProtocolStatusTypeDef status{};
+            if (HAL_FDCAN_GetProtocolStatus(hfdcan, &status) == HAL_OK && status.BusOff)
                 CLEAR_BIT(hfdcan->Instance->CCCR, FDCAN_CCCR_INIT);
-            }
         }
     }
 }
@@ -259,8 +257,8 @@ void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *hfdcan, uint32_t ErrorSt
  * @brief UART空闲接收回调函数
  * */
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
-    BaseType_t xHigherPriorityTaskWoken;
-    if (huart->Instance == huart3.Instance) {
+    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+    if (huart == &huart3) {
         static RxCommand rx_command{.rx_data = {}, .plug = RxCommand::PlugType::UART};
         // 如果是自己ID的报文、数据长度匹配且CRC8校验通过,进行处理
         // id:1 byte, cmd:1 byte, data:2 bytes, crc8:1 byte
@@ -268,11 +266,11 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
             CRC8(UART_RxBuffer, 4, 0x07, 0x00, 0x00, false, false) == UART_RxBuffer[4]) {
             std::copy_n(UART_RxBuffer + 1, 3, rx_command.rx_data.raw);
             xQueueSendToBackFromISR(xQueue1, &rx_command, &xHigherPriorityTaskWoken);
-            portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
         }
         std::fill_n(UART_RxBuffer, sizeof(UART_RxBuffer), 0);
         HAL_UARTEx_ReceiveToIdle_DMA(&huart3, UART_RxBuffer, sizeof(UART_RxBuffer));
         __HAL_DMA_DISABLE_IT(huart3.hdmarx, DMA_IT_HT); // 关闭DMA半传输中断
+        portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
     }
 }
 
@@ -284,17 +282,16 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
     }
 }
 
-void CAN_Transmit(uint8_t length, uint8_t *pdata) {
+bool CAN_Transmit(uint8_t length, uint8_t *pdata) {
     /*定义CAN数据包头*/
     static FDCAN_TxHeaderTypeDef TxHeader = {
         0x500, FDCAN_STANDARD_ID, FDCAN_DATA_FRAME, FDCAN_DLC_BYTES_8, FDCAN_ESI_ACTIVE,
-        FDCAN_BRS_OFF,FDCAN_CLASSIC_CAN, FDCAN_NO_TX_EVENTS, 0
+        FDCAN_BRS_OFF, FDCAN_CLASSIC_CAN, FDCAN_NO_TX_EVENTS, 0
     };
     TxHeader.Identifier = 0x500 + qd4310.ID;
     TxHeader.DataLength = length;
-    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, pdata);
+    return HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, pdata) == HAL_OK;
 }
-
 
 /**
  * @brief 反转字节(按bit反转)
