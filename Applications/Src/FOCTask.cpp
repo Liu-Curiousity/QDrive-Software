@@ -70,19 +70,13 @@ QD4310 qd4310(FOC_POLE_PAIRS, 5000, 20000,
                   FOC_SPEED_KD,
                   0.0002f, // 5kHz
                   0.21f,
-                  -0.21f,
-                  FOC_MAX_CURRENT,
-                  -FOC_MAX_CURRENT
+                  -0.21f
               ),
               PID(PID::position_type,
                   FOC_ANGLE_KP,
                   FOC_ANGLE_KI,
                   FOC_ANGLE_KD,
-                  0.0002f, // 5kHz
-                  nullopt,
-                  nullopt,
-                  FOC_MAX_SPEED,
-                  -FOC_MAX_SPEED
+                  0.0002f // 5kHz
               )
 );
 

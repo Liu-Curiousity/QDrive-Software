@@ -124,14 +124,8 @@ bool QD4310::setPID(const std::optional<float>& pid_speed_kp,
 }
 
 bool QD4310::setLimit(const std::optional<float>& speed_limit, const std::optional<float>& current_limit) {
-    if (speed_limit) {
-        pid_angle.output_limit_p = speed_limit.value();
-        pid_angle.output_limit_n = -speed_limit.value();
-    }
-    if (current_limit) {
-        pid_speed.output_limit_p = current_limit.value();
-        pid_speed.output_limit_n = -current_limit.value();
-    }
+    if (speed_limit) max_speed = speed_limit.value();
+    if (current_limit) max_current = current_limit.value();
     return true;
 }
 
@@ -237,10 +231,8 @@ void QD4310::load_storage_calibration() {
         storage.read(0x230, &pid_angle.kp, sizeof(pid_angle.kp));
         storage.read(0x240, &pid_angle.ki, sizeof(pid_angle.ki));
         storage.read(0x250, &pid_angle.kd, sizeof(pid_angle.kd));
-        storage.read(0x260, &pid_angle.output_limit_p, sizeof(pid_angle.output_limit_p));
-        pid_angle.output_limit_n = -pid_angle.output_limit_p.value();
-        storage.read(0x270, &pid_speed.output_limit_p, sizeof(pid_speed.output_limit_p));
-        pid_speed.output_limit_n = -pid_speed.output_limit_p.value();
+        storage.read(0x260, &max_speed, sizeof(max_speed));
+        storage.read(0x270, &max_current, sizeof(max_current));
     }
     if ((storage_status & STORAGE_PLUG_OK) == STORAGE_PLUG_OK) {
         storage.read(0x300, &ID, sizeof(ID));
@@ -297,8 +289,8 @@ void QD4310::freeze_storage(const StorageStatus storage_type) {
         *reinterpret_cast<decltype(pid_angle.kp) *>(&storage_buffer[0x030]) = pid_angle.kp;
         *reinterpret_cast<decltype(pid_angle.ki) *>(&storage_buffer[0x040]) = pid_angle.ki;
         *reinterpret_cast<decltype(pid_angle.kd) *>(&storage_buffer[0x050]) = pid_angle.kd;
-        *reinterpret_cast<decltype(pid_angle.output_limit_p) *>(&storage_buffer[0x060]) = pid_angle.output_limit_p;
-        *reinterpret_cast<decltype(pid_speed.output_limit_p) *>(&storage_buffer[0x070]) = pid_speed.output_limit_p;
+        *reinterpret_cast<decltype(max_speed) *>(&storage_buffer[0x060]) = max_speed;
+        *reinterpret_cast<decltype(max_current) *>(&storage_buffer[0x070]) = max_current;
         storage.write(0x200, storage_buffer, 0x080);
     }
     if ((storage_type & STORAGE_PLUG_OK) == STORAGE_PLUG_OK) {

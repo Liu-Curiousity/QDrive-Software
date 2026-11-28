@@ -460,10 +460,10 @@ private:
         {
             "limit.speed", "Speed limit in rad/s", "rad/s", "%.3g",
             [](const Item& self) {
-                if (!qd4310.pid_angle.output_limit_p)
+                if (!std::isfinite(qd4310.max_speed))
                     print("no limit");
                 else
-                    print(self.format, qd4310.pid_angle.output_limit_p.value());
+                    print(self.format, qd4310.max_speed);
             },
             [](float value) {
                 return qd4310.setLimit(value, std::nullopt);
@@ -472,10 +472,10 @@ private:
         {
             "limit.current", "Current limit in A", "A", "%.3g",
             [](const Item& self) {
-                if (!qd4310.pid_speed.output_limit_p)
+                if (!std::isfinite(qd4310.max_current))
                     print("no limit");
                 else
-                    print(self.format, qd4310.pid_speed.output_limit_p.value());
+                    print(self.format, qd4310.max_current);
             },
             [](const float value) {
                 return qd4310.setLimit(std::nullopt, value);

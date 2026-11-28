@@ -32,11 +32,15 @@ bool Storage_EmbeddedFlash::write_page(const std::size_t page) {
     erase_struct.Page = page; // 声明要擦除的地址
     erase_struct.NbPages = 1; // 说明要擦除的页数,此参数必须是Min_Data = 1和Max_Data =(最大页数-初始页的值)之间的值
     uint32_t page_error = 0; // 设置page_error,如果出现错误这个变量会被设置为出错的FLASH地址
+    __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_SR_ERRORS);
     bool success = HAL_FLASHEx_Erase(&erase_struct, &page_error) == HAL_OK; // 调用擦除函数擦除
 
     for (uint32_t i = 0; success && i < FLASH_PAGE_SIZE; i += sizeof(uint64_t)) {
+        const uint32_t primask = __get_PRIMASK();
+        __disable_irq();
         success = HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, address + i,
                                     *reinterpret_cast<uint64_t *>(page_buffer + i)) == HAL_OK;
+        __set_PRIMASK(primask);
     }
 
     // 锁住Flash
