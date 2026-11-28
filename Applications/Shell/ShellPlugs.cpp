@@ -60,17 +60,17 @@ public:
     static void foc_status() {
         print_len("Motor Status:");
         print_len("  ID           : %03d", qd4310.ID);
-        print_len("  Status       : %s", qd4310.started ? "enabled" : "disabled");
+        print_len("  Status       : %s", qd4310.is_started() ? "enabled" : "disabled");
         print_len("  CtrlMode     : %s ctrl",
-                  qd4310.getCtrlType().type == CtrlType::CurrentCtrl ? CtrlItems[0].name :
-                  qd4310.getCtrlType().type == CtrlType::SpeedCtrl ? CtrlItems[1].name :
-                  qd4310.getCtrlType().type == CtrlType::AngleCtrl ? CtrlItems[2].name :
-                  qd4310.getCtrlType().type == CtrlType::StepAngleCtrl ? CtrlItems[3].name :
-                  qd4310.getCtrlType().type == CtrlType::LowSpeedCtrl ? CtrlItems[4].name : "Unknown");
-        print_len("  Current      : %.3f A", qd4310.getCurrent());
-        print_len("  Speed        : %.3f rad/s", qd4310.getSpeed());
-        print_len("  Angle        : %.3f rad", qd4310.getAngle());
-        print_len("  Voltage      : %.3f V", qd4310.getVoltage());
+                  qd4310.get_ctrl_type() == CtrlType::CurrentCtrl ? CtrlItems[0].name :
+                  qd4310.get_ctrl_type() == CtrlType::SpeedCtrl ? CtrlItems[1].name :
+                  qd4310.get_ctrl_type() == CtrlType::AngleCtrl ? CtrlItems[2].name :
+                  qd4310.get_ctrl_type() == CtrlType::StepAngleCtrl ? CtrlItems[3].name :
+                  qd4310.get_ctrl_type() == CtrlType::LowSpeedCtrl ? CtrlItems[4].name : "Unknown");
+        print_len("  Current      : %.3f A", qd4310.get_current());
+        print_len("  Speed        : %.3f rad/s", qd4310.get_speed());
+        print_len("  Angle        : %.3f rad", qd4310.get_angle());
+        print_len("  Voltage      : %.3f V", qd4310.get_voltage());
     }
 
     static void foc_config_help() {
@@ -161,7 +161,7 @@ public:
             return;
         }
 
-        if (!qd4310.started) {
+        if (!qd4310.is_started()) {
             print_len(PROMPT_ENABLE_FIRST);
             return;
         }
@@ -207,11 +207,11 @@ public:
     }
 
     static void foc_calibrate() {
-        if (qd4310.started) {
+        if (qd4310.is_started()) {
             print_len(PROMPT_DISABLE_FIRST);
             return;
         }
-        if (qd4310.calibrated) {
+        if (qd4310.is_calibrated()) {
             print_len("QDrive already calibrated,do you want to re-calibrate? (y/n)");
             char response;
             while (!shellRead(&response, 1)) {
@@ -245,7 +245,7 @@ public:
     }
 
     static void foc_restore() {
-        if (qd4310.started) {
+        if (qd4310.is_started()) {
             print_len(PROMPT_DISABLE_FIRST);
             return;
         }
@@ -264,7 +264,7 @@ public:
     }
 
     static void foc_store() {
-        if (qd4310.started) {
+        if (qd4310.is_started()) {
             print_len(PROMPT_DISABLE_FIRST);
             return;
         }
@@ -394,7 +394,7 @@ private:
         {
             "pid.speed.kp", "Speed PID proportional gain", nullptr, "%.3g",
             [](const Item& self) {
-                print(self.format, qd4310.PID_Speed.kp);
+                print(self.format, qd4310.pid_speed.kp);
             },
             [](float value) {
                 qd4310.setPID(value, std::nullopt, std::nullopt,
@@ -405,7 +405,7 @@ private:
         {
             "pid.speed.ki", "Speed PID integral gain", nullptr, "%.3g",
             [](const Item& self) {
-                print(self.format, qd4310.PID_Speed.ki);
+                print(self.format, qd4310.pid_speed.ki);
             },
             [](float value) {
                 qd4310.setPID(std::nullopt, value, std::nullopt,
@@ -416,7 +416,7 @@ private:
         {
             "pid.speed.kd", "Speed PID derivative gain", nullptr, "%.3g",
             [](const Item& self) {
-                print(self.format, qd4310.PID_Speed.kd);
+                print(self.format, qd4310.pid_speed.kd);
             },
             [](float value) {
                 qd4310.setPID(std::nullopt, std::nullopt, value,
@@ -427,7 +427,7 @@ private:
         {
             "pid.angle.kp", "Angle PID proportional gain", nullptr, "%.3g",
             [](const Item& self) {
-                print(self.format, qd4310.PID_Angle.kp);
+                print(self.format, qd4310.pid_angle.kp);
             },
             [](float value) {
                 qd4310.setPID(std::nullopt, std::nullopt, std::nullopt,
@@ -438,7 +438,7 @@ private:
         {
             "pid.angle.ki", "Angle PID integral gain", nullptr, "%.3g",
             [](const Item& self) {
-                print(self.format, qd4310.PID_Angle.ki);
+                print(self.format, qd4310.pid_angle.ki);
             },
             [](float value) {
                 qd4310.setPID(std::nullopt, std::nullopt, std::nullopt,
@@ -449,7 +449,7 @@ private:
         {
             "pid.angle.kd", "Angle PID derivative gain", nullptr, "%.3g",
             [](const Item& self) {
-                print(self.format, qd4310.PID_Angle.kd);
+                print(self.format, qd4310.pid_angle.kd);
             },
             [](float value) {
                 qd4310.setPID(std::nullopt, std::nullopt, std::nullopt,
@@ -460,10 +460,10 @@ private:
         {
             "limit.speed", "Speed limit in rad/s", "rad/s", "%.3g",
             [](const Item& self) {
-                if (!qd4310.PID_Angle.output_limit_p)
+                if (!qd4310.pid_angle.output_limit_p)
                     print("no limit");
                 else
-                    print(self.format, qd4310.PID_Angle.output_limit_p.value());
+                    print(self.format, qd4310.pid_angle.output_limit_p.value());
             },
             [](float value) {
                 return qd4310.setLimit(value, std::nullopt);
@@ -472,14 +472,37 @@ private:
         {
             "limit.current", "Current limit in A", "A", "%.3g",
             [](const Item& self) {
-                if (!qd4310.PID_Speed.output_limit_p)
+                if (!qd4310.pid_speed.output_limit_p)
                     print("no limit");
                 else
-                    print(self.format, qd4310.PID_Speed.output_limit_p.value());
+                    print(self.format, qd4310.pid_speed.output_limit_p.value());
             },
             [](const float value) {
                 return qd4310.setLimit(std::nullopt, value);
             }
+        },
+        {
+            "uart.baud_rate", "UART BaudRate of the motor (50K-10M)", "bps", "%u",
+            [](const Item& self) {
+                print(self.format, qd4310.uart_baud_rate);
+            },
+            [](const float value) {
+                if (!qd4310.setUartBaudRate(static_cast<uint32_t>(value))) {
+                    print_len("Invalid UART baud rate: %d, must be between 10'000 and 10'000'000",
+                              static_cast<int>(value));
+                    return false;
+                }
+                print_len("UART baud rate will be set after storing and rebooting");
+                return true;
+            }
+        },
+        {
+            "can.baud_rate", "CAN bus baud rate (fixed)", "bps", "%u",
+            [](const Item& self) {
+                (void)self;
+                print("1'000'000");
+            },
+            nullptr
         },
         {
             "id", "ID of the motor (0-255)", nullptr, "%03u",
@@ -502,38 +525,15 @@ private:
             [](const float value) { return qd4310.setTimeout(value); }
         },
         {
-            "uart.baud_rate", "UART BaudRate of the motor (50K-10M)", "bps", "%u",
-            [](const Item& self) {
-                print(self.format, qd4310.uart_baud_rate);
-            },
-            [](const float value) {
-                if (!qd4310.setUartBaudRate(static_cast<uint32_t>(value))) {
-                    print_len("Invalid UART baud rate: %d, must be between 10'000 and 10'000'000",
-                              static_cast<int>(value));
-                    return false;
-                }
-                print_len("UART baud rate will be set after storing and rebooting");
-                return true;
-            }
-        },
-        {
             "zero_pos", "Position zero offset in rad", nullptr, nullptr,
             nullptr,
             [](const float value) {
-                if (qd4310.started) {
+                if (qd4310.is_started()) {
                     print_len(PROMPT_DISABLE_FIRST);
                     return false;
                 }
                 return qd4310.setZeroPosition(std::isnan(value) ? qd4310.getAngle() : value);
             }
-        },
-        {
-            "can.baud_rate", "CAN bus baud rate (fixed)", "bps", "%u",
-            [](const Item& self) {
-                (void)self;
-                print("1'000'000");
-            },
-            nullptr
         },
     };
 
@@ -542,7 +542,7 @@ private:
             "current", "Set current in Q axis", "A", "%.3g",
             nullptr,
             [](const float value) {
-                qd4310.Ctrl({CtrlType::CurrentCtrl, value});
+                qd4310.ctrl({CtrlType::CurrentCtrl, value});
                 return true;
             }
         },
@@ -550,7 +550,7 @@ private:
             "speed", "Set speed", "rad/s", "%.3g",
             nullptr,
             [](const float value) {
-                qd4310.Ctrl({CtrlType::SpeedCtrl, value});
+                qd4310.ctrl({CtrlType::SpeedCtrl, value});
                 return true;
             }
         },
@@ -558,7 +558,7 @@ private:
             "angle", "Set angle", "rad", "%.3g",
             nullptr,
             [](const float value) {
-                qd4310.Ctrl({CtrlType::AngleCtrl, value});
+                qd4310.ctrl({CtrlType::AngleCtrl, value});
                 return true;
             }
         },
@@ -566,7 +566,7 @@ private:
             "step_angle", "Step an specific angle", "rad", "%.3g",
             nullptr,
             [](const float value) {
-                qd4310.Ctrl({CtrlType::StepAngleCtrl, value});
+                qd4310.ctrl({CtrlType::StepAngleCtrl, value});
                 return true;
             }
         },
@@ -574,7 +574,7 @@ private:
             "low_speed", "Set speed by increasing angle", "rad/s", "%.3g",
             nullptr,
             [](const float value) {
-                qd4310.Ctrl({CtrlType::LowSpeedCtrl, value});
+                qd4310.ctrl({CtrlType::LowSpeedCtrl, value});
                 return true;
             }
         },

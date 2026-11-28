@@ -3,3 +3,4 @@ build
 cmake-build-debug
 *.jdebug
 *.jdebug.user
+output

@@ -36,19 +36,19 @@ void QD4310::init() {
     // 2.从flash中读取校准数据
     load_storage_calibration();
     // 3.初始化FOC
-    QDrive::init();
+    QDriveExt::init();
 }
 
 bool QD4310::start() {
-    if (error_code == NoError) QDrive::start();
-    if (started) return true;
+    if (error_code == NoError) QDriveExt::start();
+    if (is_started()) return true;
     else return false;
 }
 
 bool QD4310::stop() {
-    QDrive::stop();
-    if (!started) {
-        QDrive::Ctrl({.type = CtrlType::CurrentCtrl, .value = 0});
+    QDriveExt::stop();
+    if (!is_started()) {
+        QDriveExt::ctrl({CtrlType::CurrentCtrl, 0});
         return true;
     }
     return false;
@@ -57,7 +57,7 @@ bool QD4310::stop() {
 auto QD4310::calibrate() -> CalibrationStatus {
     if (error_code & VoltageError) return CalibrationStatus::VoltageError;          // 如果电压异常,则不能校准
     if (error_code & ~CalibrationError) return CalibrationStatus::EnvironmentError; // 如果有错误,则不能校准
-    const auto status = QDrive::calibrate();
+    const auto status = QDriveExt::calibrate();
     if (status == CalibrationStatus::Success)      // 如果基础校准成功
         freeze_storage(STORAGE_BASE_CALIBRATE_OK); // 保存基础校准数据
     // else if (status == CalibrationStatus::CurrentSensorError ||
@@ -70,27 +70,27 @@ auto QD4310::calibrate() -> CalibrationStatus {
 
 void QD4310::anticogging_calibrate() {
     if (error_code != NoError) return; // 如果有错误,则不能校准
-    QDrive::anticogging_calibrate();
+    QDriveExt::anticogging_calibrate();
     if (anticogging_calibrated)                           // 如果齿槽转矩补偿校准成功
         freeze_storage(STORAGE_ANTICOGGING_CALIBRATE_OK); // 储存齿槽转矩补偿表
 }
 
 [[nodiscard]] float QD4310::getAngle() const {
-    return wrap(QDrive::getAngle() - zero_pos, 0, 2 * numbers::pi_v<float>);
+    return wrap(QDriveExt::get_angle() - zero_pos);
 }
 
 bool QD4310::Ctrl(CtrlType ctrl_type) {
-    if (!started) return false;
+    if (!is_started()) return false;
     if (error_code != NoError) return false;
     if (ctrl_type.type == CtrlType::AngleCtrl) {
-        ctrl_type.value = wrap(ctrl_type.value + zero_pos, 0, 2 * numbers::pi_v<float>);
+        ctrl_type.value = wrap(ctrl_type.value + zero_pos);
     }
-    QDrive::Ctrl(ctrl_type);
+    QDriveExt::ctrl(ctrl_type);
     return true;
 }
 
 void QD4310::Ctrl_ISR() {
-    QDrive::Ctrl_ISR();
+    QDriveExt::Ctrl_ISR();
 }
 
 bool QD4310::setID(const uint8_t id) {
@@ -114,29 +114,29 @@ bool QD4310::setPID(const std::optional<float>& pid_speed_kp,
                     const std::optional<float>& pid_angle_kp,
                     const std::optional<float>& pid_angle_ki,
                     const std::optional<float>& pid_angle_kd) {
-    if (pid_speed_kp) PID_Speed.kp = pid_speed_kp.value();
-    if (pid_speed_ki) PID_Speed.ki = pid_speed_ki.value();
-    if (pid_speed_kd) PID_Speed.kd = pid_speed_kd.value();
-    if (pid_angle_kp) PID_Angle.kp = pid_angle_kp.value();
-    if (pid_angle_ki) PID_Angle.ki = pid_angle_ki.value();
-    if (pid_angle_kd) PID_Angle.kd = pid_angle_kd.value();
+    if (pid_speed_kp) pid_speed.kp = pid_speed_kp.value();
+    if (pid_speed_ki) pid_speed.ki = pid_speed_ki.value();
+    if (pid_speed_kd) pid_speed.kd = pid_speed_kd.value();
+    if (pid_angle_kp) pid_angle.kp = pid_angle_kp.value();
+    if (pid_angle_ki) pid_angle.ki = pid_angle_ki.value();
+    if (pid_angle_kd) pid_angle.kd = pid_angle_kd.value();
     return true;
 }
 
 bool QD4310::setLimit(const std::optional<float>& speed_limit, const std::optional<float>& current_limit) {
     if (speed_limit) {
-        PID_Angle.output_limit_p = speed_limit.value();
-        PID_Angle.output_limit_n = -speed_limit.value();
+        pid_angle.output_limit_p = speed_limit.value();
+        pid_angle.output_limit_n = -speed_limit.value();
     }
     if (current_limit) {
-        PID_Speed.output_limit_p = current_limit.value();
-        PID_Speed.output_limit_n = -current_limit.value();
+        pid_speed.output_limit_p = current_limit.value();
+        pid_speed.output_limit_n = -current_limit.value();
     }
     return true;
 }
 
 bool QD4310::setZeroPosition(const std::optional<float> position) {
-    if (started) return false; // 如果电机已经启动,则不能设置零点
+    if (is_started()) return false; // 如果电机已经启动,则不能设置零点
     zero_pos = wrap(zero_pos + position.value_or(getAngle()), 0, 2 * numbers::pi_v<float>);
     freeze_storage(STORAGE_ZERO_POS_OK);
     return true;
@@ -166,7 +166,7 @@ auto QD4310::error_detect() -> ErrorCode {
     } else {
         error_code = static_cast<ErrorCode>(error_code & ~TimeoutError);
     }
-    if (Voltage < FOC_ABSOLUTE_MIN_VOLTAGE || Voltage > FOC_ABSOLUTE_MAX_VOLTAGE) {
+    if (get_voltage() < FOC_ABSOLUTE_MIN_VOLTAGE || get_voltage() > FOC_ABSOLUTE_MAX_VOLTAGE) {
         if (voltage_error_count < VOLTAGE_ERROR_DEBOUNCE_COUNT) {
             ++voltage_error_count;
         }
@@ -177,7 +177,7 @@ auto QD4310::error_detect() -> ErrorCode {
         voltage_error_count = 0;
         error_code = static_cast<ErrorCode>(error_code & ~VoltageError);
     }
-    if (!calibrated) {
+    if (!is_calibrated()) {
         error_code = static_cast<ErrorCode>(error_code | CalibrationError);
     } else {
         error_code = static_cast<ErrorCode>(error_code & ~CalibrationError);
@@ -189,7 +189,7 @@ auto QD4310::error_detect() -> ErrorCode {
         static uint16_t count = 0;
         count = (count + 1) % 100; // 1kHz/100/2 = 5Hz
         if (count == 0) HAL_GPIO_TogglePin(LED_R_GPIO_Port, LED_R_Pin);
-    } else if (started) {
+    } else if (is_started()) {
         HAL_GPIO_WritePin(LED_G_GPIO_Port, LED_G_Pin, GPIO_PIN_RESET);
         HAL_GPIO_WritePin(LED_R_GPIO_Port, LED_R_Pin, GPIO_PIN_SET);
     } else {
@@ -231,16 +231,16 @@ void QD4310::load_storage_calibration() {
         calibrated = true;
     }
     if ((storage_status & STORAGE_PID_PARAMETER_OK) == STORAGE_PID_PARAMETER_OK) {
-        storage.read(0x200, &PID_Speed.kp, sizeof(PID_Speed.kp));
-        storage.read(0x210, &PID_Speed.ki, sizeof(PID_Speed.ki));
-        storage.read(0x220, &PID_Speed.kd, sizeof(PID_Speed.kd));
-        storage.read(0x230, &PID_Angle.kp, sizeof(PID_Angle.kp));
-        storage.read(0x240, &PID_Angle.ki, sizeof(PID_Angle.ki));
-        storage.read(0x250, &PID_Angle.kd, sizeof(PID_Angle.kd));
-        storage.read(0x260, &PID_Angle.output_limit_p, sizeof(PID_Angle.output_limit_p));
-        PID_Angle.output_limit_n = -PID_Angle.output_limit_p.value();
-        storage.read(0x270, &PID_Speed.output_limit_p, sizeof(PID_Speed.output_limit_p));
-        PID_Speed.output_limit_n = -PID_Speed.output_limit_p.value();
+        storage.read(0x200, &pid_speed.kp, sizeof(pid_speed.kp));
+        storage.read(0x210, &pid_speed.ki, sizeof(pid_speed.ki));
+        storage.read(0x220, &pid_speed.kd, sizeof(pid_speed.kd));
+        storage.read(0x230, &pid_angle.kp, sizeof(pid_angle.kp));
+        storage.read(0x240, &pid_angle.ki, sizeof(pid_angle.ki));
+        storage.read(0x250, &pid_angle.kd, sizeof(pid_angle.kd));
+        storage.read(0x260, &pid_angle.output_limit_p, sizeof(pid_angle.output_limit_p));
+        pid_angle.output_limit_n = -pid_angle.output_limit_p.value();
+        storage.read(0x270, &pid_speed.output_limit_p, sizeof(pid_speed.output_limit_p));
+        pid_speed.output_limit_n = -pid_speed.output_limit_p.value();
     }
     if ((storage_status & STORAGE_PLUG_OK) == STORAGE_PLUG_OK) {
         storage.read(0x300, &ID, sizeof(ID));
@@ -291,14 +291,14 @@ void QD4310::freeze_storage(const StorageStatus storage_type) {
     if ((storage_type & STORAGE_PID_PARAMETER_OK) == STORAGE_PID_PARAMETER_OK) {
         // 储存PID参数
         std::fill_n(storage_buffer, sizeof(storage_buffer), 0);
-        *reinterpret_cast<decltype(PID_Speed.kp) *>(&storage_buffer[0x000]) = PID_Speed.kp;
-        *reinterpret_cast<decltype(PID_Speed.ki) *>(&storage_buffer[0x010]) = PID_Speed.ki;
-        *reinterpret_cast<decltype(PID_Speed.kd) *>(&storage_buffer[0x020]) = PID_Speed.kd;
-        *reinterpret_cast<decltype(PID_Angle.kp) *>(&storage_buffer[0x030]) = PID_Angle.kp;
-        *reinterpret_cast<decltype(PID_Angle.ki) *>(&storage_buffer[0x040]) = PID_Angle.ki;
-        *reinterpret_cast<decltype(PID_Angle.kd) *>(&storage_buffer[0x050]) = PID_Angle.kd;
-        *reinterpret_cast<decltype(PID_Angle.output_limit_p) *>(&storage_buffer[0x060]) = PID_Angle.output_limit_p;
-        *reinterpret_cast<decltype(PID_Speed.output_limit_p) *>(&storage_buffer[0x070]) = PID_Speed.output_limit_p;
+        *reinterpret_cast<decltype(pid_speed.kp) *>(&storage_buffer[0x000]) = pid_speed.kp;
+        *reinterpret_cast<decltype(pid_speed.ki) *>(&storage_buffer[0x010]) = pid_speed.ki;
+        *reinterpret_cast<decltype(pid_speed.kd) *>(&storage_buffer[0x020]) = pid_speed.kd;
+        *reinterpret_cast<decltype(pid_angle.kp) *>(&storage_buffer[0x030]) = pid_angle.kp;
+        *reinterpret_cast<decltype(pid_angle.ki) *>(&storage_buffer[0x040]) = pid_angle.ki;
+        *reinterpret_cast<decltype(pid_angle.kd) *>(&storage_buffer[0x050]) = pid_angle.kd;
+        *reinterpret_cast<decltype(pid_angle.output_limit_p) *>(&storage_buffer[0x060]) = pid_angle.output_limit_p;
+        *reinterpret_cast<decltype(pid_speed.output_limit_p) *>(&storage_buffer[0x070]) = pid_speed.output_limit_p;
         storage.write(0x200, storage_buffer, 0x080);
     }
     if ((storage_type & STORAGE_PLUG_OK) == STORAGE_PLUG_OK) {

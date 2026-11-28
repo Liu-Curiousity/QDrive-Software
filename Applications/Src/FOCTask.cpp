@@ -112,7 +112,7 @@ void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc) {
                 !LL_ADC_REG_IsConversionOngoing(hadc2.Instance)) {
                 if (LL_ADC_IsActiveFlag_EOC(hadc1.Instance)) {
                     const uint16_t adc_value = LL_ADC_REG_ReadConversionData12(hadc1.Instance);
-                    qd4310.updateVoltage(adc_value / 4095.0f * 3.3f / 2 * 17);
+                    qd4310.update_voltage(adc_value / 4095.0f * 3.3f / 2 * 17);
                 }
                 if (LL_ADC_IsActiveFlag_EOC(hadc2.Instance)) {
                     (void)LL_ADC_REG_ReadConversionData12(hadc2.Instance);
@@ -125,7 +125,7 @@ void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc) {
             }
         }
 
-        qd4310.loopCtrl();
+        qd4310.loop_ctrl();
     }
 }
 

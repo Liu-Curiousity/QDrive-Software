@@ -18,6 +18,24 @@
 
 #ifdef __cplusplus
 
+#include <cstdint>
+#include "stm32g4xx.h"
+
+class irqMutex {
+public:
+    irqMutex() {
+        PRIMASK = __get_PRIMASK();
+        __disable_irq();
+    }
+
+    ~irqMutex() {
+        __set_PRIMASK(PRIMASK);
+    }
+
+private:
+    uint32_t PRIMASK;
+};
+
 inline constexpr const char *FOC_HARDWARE_VERSIONS[] = {
     "unknown",
     "4310_6.1.0",
@@ -29,6 +47,7 @@ inline const char *FOC_HARDWARE_VERSION = FOC_HARDWARE_VERSIONS[0]; // 硬件版
 /*==========================环境配置==========================*/
 void qdrive_delay_ms(uint32_t ms);
 #define QDRIVE_DELAY_MS(ms)         qdrive_delay_ms(ms) // 延时函数,单位ms
+#define QDRIVE_IRQ_MUTEX            irqMutex            // 中断锁
 
 extern "C" {
 #endif

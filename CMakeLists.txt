@@ -89,6 +89,8 @@ target_include_directories(QDrive PUBLIC
         ${CMAKE_SOURCE_DIR}/BSP
 )
 
+target_link_libraries(QDrive stm32cubemx)
+
 target_include_directories(LetterShell PUBLIC
         ${CMAKE_SOURCE_DIR}/Applications/Inc
 )

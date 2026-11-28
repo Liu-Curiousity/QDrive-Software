@@ -107,8 +107,10 @@ struct TxPack {
             int16_t speed;       // 电机转速
             int16_t angle;       // 电机角度
         } data;
+
         uint8_t raw[PACK_MAX_SIZE]; // 原始数据
     };
+
     uint8_t crc8; // CRC8校验
 };
 
@@ -124,7 +126,7 @@ xQueueHandle xQueue1;
 void StartCommunicateTask(void *argument) {
     xQueue1 = xQueueCreate(5, sizeof(RxPack));
     // 1.等待foc启动
-    while (!qd4310.enabled)
+    while (!qd4310.is_enabled())
         delay(10);
     // 2.初始化CAN并开启CAN接收
     FDCAN_Filter_INIT(&hfdcan1);
@@ -191,12 +193,12 @@ void StartCommunicateTask(void *argument) {
         }
         static TxPack tx_pack{};
         tx_pack.id = qd4310.ID;
-        tx_pack.data.motor_state = qd4310.started | status << 1 |
-                                   static_cast<uint8_t>(qd4310.getCtrlType().type) << 4; // 电机状态
-        tx_pack.data.error_code = qd4310.error_code;                                     // 错误码
-        tx_pack.data.current = qd4310.getCurrent() / 10 * INT16_MAX;                     // Q轴电流
-        tx_pack.data.speed = qd4310.getSpeed() / MAX_SPEED * INT16_MAX;                  // 电机转速
-        tx_pack.data.angle = qd4310.getAngle() / MAX_ANGLE * UINT16_MAX;                 // 电机角度
+        tx_pack.data.motor_state = qd4310.is_started() | status << 1 |
+                                   static_cast<uint8_t>(qd4310.get_ctrl_type()) << 4; // 电机状态
+        tx_pack.data.error_code = qd4310.error_code;                                  // 错误码
+        tx_pack.data.current = qd4310.get_current() / 10 * INT16_MAX;                 // Q轴电流
+        tx_pack.data.speed = qd4310.get_speed() / MAX_SPEED * INT16_MAX;              // 电机转速
+        tx_pack.data.angle = qd4310.getAngle() / MAX_ANGLE * UINT16_MAX;              // 电机角度
         tx_pack.crc8 = CRC8(reinterpret_cast<uint8_t *>(&tx_pack), sizeof(tx_pack) - 1, 0x07, 0x00, 0x00, false, false);
         // 根据不同的接口类型发送反馈报文
         if (rx_command.plug == RxPack::PlugType::CAN) {
