@@ -82,19 +82,16 @@ public:
     ErrorCode error_detect();
 
     // 获取电机角度,单位rad
-    [[nodiscard]] float getAngle() const;
+    [[nodiscard]] float get_angle() const;
 
     /**
      * @brief QD4310控制设置函数
      * @param ctrl_type 控制类型
      * @return 设置成功返回true,失败返回false
      */
-    bool Ctrl(CtrlType ctrl_type);
-
-    /**
-     * @brief FOC控制(速度环、角度环)中断服务函数
-     */
-    void Ctrl_ISR();
+    bool ctrl(CtrlType ctrl_type, float value,
+              float param1 = INFINITY, float param2 = INFINITY,
+              float param3 = INFINITY, float param4 = INFINITY);
 
     /**
      * @brief 设置电机ID

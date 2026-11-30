@@ -31,10 +31,11 @@ public:
                     SPI_HandleTypeDef *hspi) :
         hspi(hspi),
         CS_GPIO_Port(CS_GPIO_Port),
-        CS_GPIO_Pin(CS_GPIO_Pin) {}
+        CS_GPIO_Pin(CS_GPIO_Pin) {
+        resolution = 2 * std::numbers::pi_v<float> / 32768.0f;
+    }
 
     void init() override {
-        resolution = 2 * std::numbers::pi_v<float> / 32768.0f;
         initialized = true;
     }
 

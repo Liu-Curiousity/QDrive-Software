@@ -532,7 +532,7 @@ private:
                     print_len(PROMPT_DISABLE_FIRST);
                     return false;
                 }
-                return qd4310.setZeroPosition(std::isnan(value) ? qd4310.getAngle() : value);
+                return qd4310.setZeroPosition(std::isnan(value) ? qd4310.get_angle() : value);
             }
         },
     };
@@ -542,7 +542,7 @@ private:
             "current", "Set current in Q axis", "A", "%.3g",
             nullptr,
             [](const float value) {
-                qd4310.ctrl({CtrlType::CurrentCtrl, value});
+                qd4310.ctrl(CtrlType::CurrentCtrl, value);
                 return true;
             }
         },
@@ -550,7 +550,7 @@ private:
             "speed", "Set speed", "rad/s", "%.3g",
             nullptr,
             [](const float value) {
-                qd4310.ctrl({CtrlType::SpeedCtrl, value});
+                qd4310.ctrl(CtrlType::SpeedCtrl, value);
                 return true;
             }
         },
@@ -558,7 +558,7 @@ private:
             "angle", "Set angle", "rad", "%.3g",
             nullptr,
             [](const float value) {
-                qd4310.ctrl({CtrlType::AngleCtrl, value});
+                qd4310.ctrl(CtrlType::AngleCtrl, value);
                 return true;
             }
         },
@@ -566,7 +566,7 @@ private:
             "step_angle", "Step an specific angle", "rad", "%.3g",
             nullptr,
             [](const float value) {
-                qd4310.ctrl({CtrlType::StepAngleCtrl, value});
+                qd4310.ctrl(CtrlType::StepAngleCtrl, value);
                 return true;
             }
         },
@@ -574,7 +574,7 @@ private:
             "low_speed", "Set speed by increasing angle", "rad/s", "%.3g",
             nullptr,
             [](const float value) {
-                qd4310.ctrl({CtrlType::LowSpeedCtrl, value});
+                qd4310.ctrl(CtrlType::LowSpeedCtrl, value);
                 return true;
             }
         },

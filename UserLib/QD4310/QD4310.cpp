@@ -48,7 +48,7 @@ bool QD4310::start() {
 bool QD4310::stop() {
     QDriveExt::stop();
     if (!is_started()) {
-        QDriveExt::ctrl({CtrlType::CurrentCtrl, 0});
+        QDriveExt::ctrl(CtrlType::CurrentCtrl, 0);
         return true;
     }
     return false;
@@ -75,22 +75,18 @@ void QD4310::anticogging_calibrate() {
         freeze_storage(STORAGE_ANTICOGGING_CALIBRATE_OK); // 储存齿槽转矩补偿表
 }
 
-[[nodiscard]] float QD4310::getAngle() const {
+[[nodiscard]] float QD4310::get_angle() const {
     return wrap(QDriveExt::get_angle() - zero_pos);
 }
 
-bool QD4310::Ctrl(CtrlType ctrl_type) {
+bool QD4310::ctrl(CtrlType ctrl_type, float value, float param1, float param2, float param3, float param4) {
     if (!is_started()) return false;
     if (error_code != NoError) return false;
-    if (ctrl_type.type == CtrlType::AngleCtrl) {
-        ctrl_type.value = wrap(ctrl_type.value + zero_pos);
+    if (ctrl_type == CtrlType::AngleCtrl) {
+        value = wrap(value + zero_pos);
     }
-    QDriveExt::ctrl(ctrl_type);
+    QDriveExt::ctrl(ctrl_type, value, param1, param2, param3, param4);
     return true;
-}
-
-void QD4310::Ctrl_ISR() {
-    QDriveExt::Ctrl_ISR();
 }
 
 bool QD4310::setID(const uint8_t id) {
@@ -131,7 +127,7 @@ bool QD4310::setLimit(const std::optional<float>& speed_limit, const std::option
 
 bool QD4310::setZeroPosition(const std::optional<float> position) {
     if (is_started()) return false; // 如果电机已经启动,则不能设置零点
-    zero_pos = wrap(zero_pos + position.value_or(getAngle()), 0, 2 * numbers::pi_v<float>);
+    zero_pos = wrap(zero_pos + position.value_or(get_angle()), 0, 2 * numbers::pi_v<float>);
     freeze_storage(STORAGE_ZERO_POS_OK);
     return true;
 }
@@ -154,7 +150,7 @@ auto QD4310::error_detect() -> ErrorCode {
     if (timeout != 0) {
         timeout_time += 0.001f; // 每次调用增加1ms
         if (timeout_time > timeout) {
-            Ctrl({CtrlType::CurrentCtrl, 0}); // 超时后强制电流控制为0
+            ctrl(CtrlType::CurrentCtrl, 0); // 超时后强制电流控制为0
             error_code = static_cast<ErrorCode>(error_code | TimeoutError);
         }
     } else {

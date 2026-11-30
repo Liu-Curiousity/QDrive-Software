@@ -126,6 +126,6 @@ void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc) {
 __attribute__((section(".ccmram_func")))
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
     if (&htim6 == htim) {
-        qd4310.Ctrl_ISR();
+        qd4310.ctrl_isr();
     }
 }

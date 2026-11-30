@@ -152,34 +152,34 @@ void StartCommunicateTask(void *argument) {
                 status = qd4310.stop();
                 break;
             case RxPack::CmdType::CurrentCtrl: // 电流控制
-                status = qd4310.Ctrl({
+                status = qd4310.ctrl(
                     QD4310::CtrlType::CurrentCtrl,
                     rx_command.rx_data.fields.data * 10.0f / INT16_MAX
-                });
+                );
                 break;
             case RxPack::CmdType::SpeedCtrl: // 速度控制
-                status = qd4310.Ctrl({
+                status = qd4310.ctrl(
                     QD4310::CtrlType::SpeedCtrl,
                     rx_command.rx_data.fields.data * MAX_SPEED / INT16_MAX
-                });
+                );
                 break;
             case RxPack::CmdType::AngleCtrl: // 角度控制
-                status = qd4310.Ctrl({
+                status = qd4310.ctrl(
                     QD4310::CtrlType::AngleCtrl,
                     rx_command.rx_data.fields.data * MAX_ANGLE / UINT16_MAX
-                });
+                );
                 break;
             case RxPack::CmdType::LowSpeedCtrl: // 低速控制
-                status = qd4310.Ctrl({
+                status = qd4310.ctrl(
                     QD4310::CtrlType::LowSpeedCtrl,
                     rx_command.rx_data.fields.data * MAX_SPEED / INT16_MAX
-                });
+                );
                 break;
             case RxPack::CmdType::StepAngleCtrl: // 角度步进
-                status = qd4310.Ctrl({
+                status = qd4310.ctrl(
                     QD4310::CtrlType::StepAngleCtrl,
                     rx_command.rx_data.fields.data * MAX_STEP_ANGLE / INT16_MAX
-                });
+                );
                 break;
             case RxPack::CmdType::Reboot: // 重启
                 status = true;
@@ -198,7 +198,7 @@ void StartCommunicateTask(void *argument) {
         tx_pack.data.error_code = qd4310.error_code;                                  // 错误码
         tx_pack.data.current = qd4310.get_current() / 10 * INT16_MAX;                 // Q轴电流
         tx_pack.data.speed = qd4310.get_speed() / MAX_SPEED * INT16_MAX;              // 电机转速
-        tx_pack.data.angle = qd4310.getAngle() / MAX_ANGLE * UINT16_MAX;              // 电机角度
+        tx_pack.data.angle = qd4310.get_angle() / MAX_ANGLE * UINT16_MAX;              // 电机角度
         tx_pack.crc8 = CRC8(reinterpret_cast<uint8_t *>(&tx_pack), sizeof(tx_pack) - 1, 0x07, 0x00, 0x00, false, false);
         // 根据不同的接口类型发送反馈报文
         if (rx_command.plug == RxPack::PlugType::CAN) {
