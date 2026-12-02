@@ -59,7 +59,7 @@ public:
 
     static void foc_status() {
         print_len("Motor Status:");
-        print_len("  ID           : %03d", qd4310.ID);
+        print_len("  ID           : %03d", qd4310.get_id());
         print_len("  Status       : %s", qd4310.is_started() ? "enabled" : "disabled");
         const char *ctrl_name = "Unknown";
         for (const auto& item : CtrlItems) {
@@ -271,8 +271,8 @@ public:
             print_len("Factory restore cancelled");
             return;
         }
-        qd4310.restore_calibration(); // 恢复出厂设置
-        print_len("Factory restore completed");
+        qd4310.restore_parameters();
+        print_len("Factory settings applied. Run store to save them.");
         foc_config_list();
     }
 
@@ -291,11 +291,10 @@ public:
             print_len("Store operation cancelled");
             return;
         }
-        qd4310.freeze_storage(
-            static_cast<StorageStatus>(STORAGE_PID_PARAMETER_OK | // 储存PID参数
-                                       STORAGE_PLUG_OK)           // 储存ID
-        );
-        print_len("Store operation completed");
+        if (qd4310.store_parameters())
+            print_len("Store operation completed");
+        else
+            print_len("Store operation failed");
     }
 
     static void shell_reboot() {
@@ -411,7 +410,7 @@ private:
                 print(self.format, qd4310.pid_speed.kp);
             },
             [](float value) {
-                qd4310.setPID(value, std::nullopt, std::nullopt,
+                qd4310.set_PID(value, std::nullopt, std::nullopt,
                               std::nullopt, std::nullopt, std::nullopt);
                 return true;
             }
@@ -422,7 +421,7 @@ private:
                 print(self.format, qd4310.pid_speed.ki);
             },
             [](float value) {
-                qd4310.setPID(std::nullopt, value, std::nullopt,
+                qd4310.set_PID(std::nullopt, value, std::nullopt,
                               std::nullopt, std::nullopt, std::nullopt);
                 return true;
             }
@@ -433,7 +432,7 @@ private:
                 print(self.format, qd4310.pid_speed.kd);
             },
             [](float value) {
-                qd4310.setPID(std::nullopt, std::nullopt, value,
+                qd4310.set_PID(std::nullopt, std::nullopt, value,
                               std::nullopt, std::nullopt, std::nullopt);
                 return true;
             }
@@ -444,7 +443,7 @@ private:
                 print(self.format, qd4310.pid_angle.kp);
             },
             [](float value) {
-                qd4310.setPID(std::nullopt, std::nullopt, std::nullopt,
+                qd4310.set_PID(std::nullopt, std::nullopt, std::nullopt,
                               value, std::nullopt, std::nullopt);
                 return true;
             }
@@ -455,7 +454,7 @@ private:
                 print(self.format, qd4310.pid_angle.ki);
             },
             [](float value) {
-                qd4310.setPID(std::nullopt, std::nullopt, std::nullopt,
+                qd4310.set_PID(std::nullopt, std::nullopt, std::nullopt,
                               std::nullopt, value, std::nullopt);
                 return true;
             }
@@ -466,7 +465,7 @@ private:
                 print(self.format, qd4310.pid_angle.kd);
             },
             [](float value) {
-                qd4310.setPID(std::nullopt, std::nullopt, std::nullopt,
+                qd4310.set_PID(std::nullopt, std::nullopt, std::nullopt,
                               std::nullopt, std::nullopt, value);
                 return true;
             }
@@ -480,7 +479,7 @@ private:
                     print(self.format, qd4310.max_speed);
             },
             [](float value) {
-                return qd4310.setLimit(value, std::nullopt);
+                return qd4310.set_limit(value, std::nullopt);
             }
         },
         {
@@ -492,16 +491,16 @@ private:
                     print(self.format, qd4310.max_current);
             },
             [](const float value) {
-                return qd4310.setLimit(std::nullopt, value);
+                return qd4310.set_limit(std::nullopt, value);
             }
         },
         {
             "uart.baud_rate", "UART BaudRate of the motor (50K-10M)", "bps", "%u",
             [](const Item& self) {
-                print(self.format, qd4310.uart_baud_rate);
+                print(self.format, qd4310.uart_baudrate);
             },
             [](const float value) {
-                if (!qd4310.setUartBaudRate(static_cast<uint32_t>(value))) {
+                if (!qd4310.set_uart_baudrate(static_cast<uint32_t>(value))) {
                     print_len("Invalid UART baud rate: %d, must be between 10'000 and 10'000'000",
                               static_cast<int>(value));
                     return false;
@@ -521,10 +520,10 @@ private:
         {
             "id", "ID of the motor (0-255)", nullptr, "%03u",
             [](const Item& self) {
-                print(self.format, qd4310.ID);
+                print(self.format, qd4310.get_id());
             },
             [](const float value) {
-                if (!qd4310.setID(static_cast<uint8_t>(value))) {
+                if (!qd4310.set_id(static_cast<uint8_t>(value))) {
                     print_len("Invalid ID: %d, must be between 0 and 255", static_cast<int>(value));
                     return false;
                 }
@@ -534,9 +533,9 @@ private:
         {
             "timeout", "Communication timeout", "s", "%.3g",
             [](const Item& self) {
-                print(self.format, qd4310.getTimeout());
+                print(self.format, qd4310.get_timeout());
             },
-            [](const float value) { return qd4310.setTimeout(value); }
+            [](const float value) { return qd4310.set_timeout(value); }
         },
         {
             "zero_pos", "Position zero offset in rad", nullptr, nullptr,
@@ -546,7 +545,7 @@ private:
                     print_len(PROMPT_DISABLE_FIRST);
                     return false;
                 }
-                return qd4310.setZeroPosition(std::isnan(value) ? qd4310.get_angle() : value);
+                return qd4310.set_zero_position(std::isnan(value) ? qd4310.get_angle() : value);
             }
         },
     };

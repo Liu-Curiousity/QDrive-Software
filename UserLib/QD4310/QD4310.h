@@ -65,14 +65,16 @@ public:
                   PID_CurrentQ, PID_CurrentD, PID_Speed, PID_Angle),
         storage(storage) {}
 
-    uint8_t ID{0};                   // 电机ID
-    uint32_t uart_baud_rate{115200}; // UART波特率
 
     void init();
     bool start();
     bool stop();
     CalibrationStatus calibrate();
     void anticogging_calibrate();
+
+    [[nodiscard]] auto get_id() const { return id; }
+    [[nodiscard]] auto get_timeout() const { return timeout; }
+    [[nodiscard]] auto get_uart_baudrate() const { return uart_baudrate; }
 
     /**
      * @brief 错误检测函数,用于检测电机是否有错误,并在有错误时停止电机
@@ -93,28 +95,22 @@ public:
 
     /**
      * @brief 设置电机ID
-     * @param id 电机ID,范围0-7
+     * @param new_id 电机ID,范围0-255
      * @return 设置成功返回true,失败返回false
     */
-    bool setID(uint8_t id);
+    bool set_id(uint8_t new_id);
 
     /**
      * @brief 设置电机timeout,0表示不超时
-     * @param timeout_ 电机超时时间,单位s,范围[0,+inf)
+     * @param new_timeout 电机超时时间,单位s,范围[0,+inf)
      * @return 设置成功返回true,失败返回false
     */
-    bool setTimeout(float timeout_);
-
-    /**
-     * @brief 获取电机timeout
-     * @return 电机超时时间,单位s
-     */
-    [[nodiscard]] float getTimeout() const;
+    bool set_timeout(float new_timeout);
 
     /**
      * @brief 喂狗函数,用于喂养超时计时器
      */
-    void feedTimeout() {
+    void feed_timeout() {
         timeout_time = 0.0f;
         error_code = static_cast<ErrorCode>(error_code & ~TimeoutError);
     }
@@ -129,12 +125,12 @@ public:
      * @param pid_angle_kd 角度环微分系数
      * @return 设置成功返回true,失败返回false
      */
-    bool setPID(const std::optional<float>& pid_speed_kp,
-                const std::optional<float>& pid_speed_ki,
-                const std::optional<float>& pid_speed_kd,
-                const std::optional<float>& pid_angle_kp,
-                const std::optional<float>& pid_angle_ki,
-                const std::optional<float>& pid_angle_kd);
+    bool set_PID(const std::optional<float>& pid_speed_kp,
+                 const std::optional<float>& pid_speed_ki,
+                 const std::optional<float>& pid_speed_kd,
+                 const std::optional<float>& pid_angle_kp,
+                 const std::optional<float>& pid_angle_ki,
+                 const std::optional<float>& pid_angle_kd);
 
     /**
      * @brief 设置速度和电流限制
@@ -142,52 +138,43 @@ public:
      * @param current_limit 电流限制,单位A
      * @return 设置成功返回true,失败返回false
      */
-    bool setLimit(const std::optional<float>& speed_limit, const std::optional<float>& current_limit);
+    bool set_limit(const std::optional<float>& speed_limit, const std::optional<float>& current_limit);
 
     /**
      * @brief 设置位置零点
      * @param position 位置零点,单位rad
      * @return 设置成功返回true,失败返回false
      */
-    bool setZeroPosition(std::optional<float> position = {});
+    bool set_zero_position(std::optional<float> position = {});
 
     /**
      * @brief 设置UART波特率
-     * @param baud_rate 波特率,单位bps
+     * @param baudrate 波特率,单位bps
      * @return 设置成功返回true,失败返回false
      */
-    bool setUartBaudRate(uint32_t baud_rate);
+    bool set_uart_baudrate(uint32_t baudrate);
 
 protected:
     friend class ShellPlugs;
 
-    enum StorageStatus:uint8_t {
-        STORAGE_NONE = 0b0000'0000,
-        STORAGE_BASE_CALIBRATE_OK = 0b0000'0001,
-        STORAGE_ANTICOGGING_CALIBRATE_OK = 0b0000'0010,
-        STORAGE_PID_PARAMETER_OK = 0b0000'0100,
-        STORAGE_PLUG_OK = 0b0000'1000,
-        STORAGE_ZERO_POS_OK = 0b0001'0000,
-        STORAGE_ALL_OK = STORAGE_BASE_CALIBRATE_OK |
-                         STORAGE_ANTICOGGING_CALIBRATE_OK |
-                         STORAGE_PID_PARAMETER_OK |
-                         STORAGE_PLUG_OK |
-                         STORAGE_ZERO_POS_OK,
-    };
-
-    static constexpr uint8_t STORAGE_MAGIC = 0xAA;              // 存储器魔术字,储存在0x000
     static constexpr uint8_t VOLTAGE_ERROR_DEBOUNCE_COUNT = 50; // 1kHz检测，连续异常约50ms后触发
 
-    Storage& storage;                // 存储器
-    float zero_pos{0.0f};            // 位置零点, 单位rad
-    float timeout{0.0f};             // 超时时间, 单位s
+    // 电机参数
+    uint8_t id{0};                  // 电机ID
+    float zero_pos{0.0f};           // 位置零点, 单位rad
+    float timeout{0.0f};            // 超时时间, 单位s
+    uint32_t uart_baudrate{115200}; // UART波特率
+
     float timeout_time{0.0f};        // 超时计时器, 单位s
     uint16_t voltage_error_count{0}; // 连续电压异常次数，正常时清零
+    Storage& storage;                // 存储器
 
-    void restore_calibration();
-    void load_storage_calibration();
-    void freeze_storage(StorageStatus storage_type);
-    void clear_storage(StorageStatus storage_type) const;
+private:
+    void restore_parameters();
+    bool store_parameters();
+    void load_storage();
+    bool load_record(uint32_t address, void *data, uint32_t size);
+    bool store_record(uint32_t address, const void *data, uint32_t size);
 };
 
 #endif //FOC_QD4310_QD4310_H

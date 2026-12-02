@@ -49,8 +49,8 @@ QD4310 qd4310(FOC_POLE_PAIRS, 5000, 20000,
                   FOC_CURRENT_KI,
                   FOC_CURRENT_KD,
                   0.00005f, // 20kHz
-                  nullopt,
-                  nullopt,
+                  INFINITY,
+                  -INFINITY,
                   1.0f,
                   -1.0f
               ),
@@ -59,8 +59,8 @@ QD4310 qd4310(FOC_POLE_PAIRS, 5000, 20000,
                   FOC_CURRENT_KI,
                   FOC_CURRENT_KD,
                   0.00005f, // 20kHz
-                  nullopt,
-                  nullopt,
+                  INFINITY,
+                  -INFINITY,
                   1.0f,
                   -1.0f
               ),

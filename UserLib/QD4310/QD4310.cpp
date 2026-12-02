@@ -23,18 +23,52 @@
 
 #include "QD4310.h"
 #include "QDrive_cfg.h"
-#include <algorithm>
+#include "FreeRTOS.h"
+#include "task.h"
+#include "task_public.h"
+#include <cstddef>
 #include <numbers>
 #include "usart.h"
 
 using namespace std;
 
+namespace {
+    constexpr uint32_t BASE_CALIBRATION_ADDRESS = 0x000;
+    constexpr uint32_t ZERO_POSITION_ADDRESS = 0x100;
+    constexpr uint32_t PARAMETERS_ADDRESS = 0x200;
+    constexpr uint32_t ANTICOGGING_ADDRESS = 0x800;
+    constexpr uint32_t STORAGE_MAGIC = 0x51443431;
+
+    struct BaseCalibration {
+        float zero_electric_angle;
+        float iu_offset;
+        float iv_offset;
+        float phase_resistance;
+        float phase_inductance;
+        uint32_t encoder_direction;
+    };
+
+    struct Parameters {
+        float speed_kp;
+        float speed_ki;
+        float speed_kd;
+        float angle_kp;
+        float angle_ki;
+        float angle_kd;
+        float max_speed;
+        float max_current;
+        float timeout;
+        uint32_t uart_baud_rate;
+        uint32_t id;
+    };
+}
+
 void QD4310::init() {
     // 1.初始化flash
     if (!storage.initialized)
         storage.init();
-    // 2.从flash中读取校准数据
-    load_storage_calibration();
+    // 2.从flash中读取数据
+    load_storage();
     // 3.初始化FOC
     QDriveExt::init();
 }
@@ -58,21 +92,20 @@ auto QD4310::calibrate() -> CalibrationStatus {
     if (error_code & VoltageError) return CalibrationStatus::VoltageError;          // 如果电压异常,则不能校准
     if (error_code & ~CalibrationError) return CalibrationStatus::EnvironmentError; // 如果有错误,则不能校准
     const auto status = QDriveExt::calibrate();
-    if (status == CalibrationStatus::Success)      // 如果基础校准成功
-        freeze_storage(STORAGE_BASE_CALIBRATE_OK); // 保存基础校准数据
-    // else if (status == CalibrationStatus::CurrentSensorError ||
-    //          status == CalibrationStatus::DriverError ||
-    //          status == CalibrationStatus::EncoderError) {
-    //     clear_storage_calibration(STORAGE_BASE_CALIBRATE_OK); // 清除基础校准数据
-    // }
+    if (status == CalibrationStatus::Success) {
+        const BaseCalibration calibration{
+            zero_electric_angle, iu_offset, iv_offset, phase_resistance, phase_inductance, encoder_direction
+        };
+        if (!store_record(BASE_CALIBRATION_ADDRESS, &calibration, sizeof(calibration)))
+            return CalibrationStatus::OtherError;
+    }
     return status;
 }
 
 void QD4310::anticogging_calibrate() {
     if (error_code != NoError) return; // 如果有错误,则不能校准
-    QDriveExt::anticogging_calibrate();
-    if (anticogging_calibrated)                           // 如果齿槽转矩补偿校准成功
-        freeze_storage(STORAGE_ANTICOGGING_CALIBRATE_OK); // 储存齿槽转矩补偿表
+    if (QDriveExt::anticogging_calibrate() == CalibrationStatus::Success)
+        store_record(ANTICOGGING_ADDRESS, anticogging_map, map_len * sizeof(*anticogging_map));
 }
 
 [[nodiscard]] float QD4310::get_angle() const {
@@ -89,27 +122,23 @@ bool QD4310::ctrl(CtrlType ctrl_type, float value, float param1, float param2, f
     return true;
 }
 
-bool QD4310::setID(const uint8_t id) {
-    ID = id;
+bool QD4310::set_id(const uint8_t new_id) {
+    id = new_id;
     return true;
 }
 
-bool QD4310::setTimeout(const float timeout_) {
-    if (timeout_ < 0) return false; // timeout必须大于0
-    timeout = timeout_;
+bool QD4310::set_timeout(const float new_timeout) {
+    if (new_timeout < 0) return false; // timeout必须大于0
+    timeout = new_timeout;
     return true;
 }
 
-float QD4310::getTimeout() const {
-    return timeout;
-}
-
-bool QD4310::setPID(const std::optional<float>& pid_speed_kp,
-                    const std::optional<float>& pid_speed_ki,
-                    const std::optional<float>& pid_speed_kd,
-                    const std::optional<float>& pid_angle_kp,
-                    const std::optional<float>& pid_angle_ki,
-                    const std::optional<float>& pid_angle_kd) {
+bool QD4310::set_PID(const std::optional<float>& pid_speed_kp,
+                     const std::optional<float>& pid_speed_ki,
+                     const std::optional<float>& pid_speed_kd,
+                     const std::optional<float>& pid_angle_kp,
+                     const std::optional<float>& pid_angle_ki,
+                     const std::optional<float>& pid_angle_kd) {
     if (pid_speed_kp) pid_speed.kp = pid_speed_kp.value();
     if (pid_speed_ki) pid_speed.ki = pid_speed_ki.value();
     if (pid_speed_kd) pid_speed.kd = pid_speed_kd.value();
@@ -119,29 +148,27 @@ bool QD4310::setPID(const std::optional<float>& pid_speed_kp,
     return true;
 }
 
-bool QD4310::setLimit(const std::optional<float>& speed_limit, const std::optional<float>& current_limit) {
+bool QD4310::set_limit(const std::optional<float>& speed_limit, const std::optional<float>& current_limit) {
     if (speed_limit) max_speed = speed_limit.value();
     if (current_limit) max_current = current_limit.value();
     return true;
 }
 
-bool QD4310::setZeroPosition(const std::optional<float> position) {
+bool QD4310::set_zero_position(const std::optional<float> position) {
     if (is_started()) return false; // 如果电机已经启动,则不能设置零点
     zero_pos = wrap(zero_pos + position.value_or(get_angle()), 0, 2 * numbers::pi_v<float>);
-    freeze_storage(STORAGE_ZERO_POS_OK);
-    return true;
+    return store_record(ZERO_POSITION_ADDRESS, &zero_pos, sizeof(zero_pos));
 }
 
-bool QD4310::setUartBaudRate(const uint32_t baud_rate) {
-    if (baud_rate < 50'000 || baud_rate > 10'000'000) return false; // 波特率必须在50'000-10'000'000之间
-    uart_baud_rate = baud_rate;
-    // TODO: 重写配置UART
+bool QD4310::set_uart_baudrate(const uint32_t baudrate) {
+    if (baudrate < 50'000 || baudrate > 10'000'000) return false; // 波特率必须在50'000-10'000'000之间
+    uart_baudrate = baudrate;
     HAL_UART_DeInit(&huart3);
-    huart3.Init.BaudRate = baud_rate;
+    huart3.Init.BaudRate = baudrate;
     if (HAL_UART_Init(&huart3) != HAL_OK) {
         Error_Handler();
     }
-    // 软件触发进HAL_UART_ErrorCallback
+    // 软件触发进HAL_UART_ErrorCallback,以重新开启接受
     HAL_UART_ErrorCallback(&huart3);
     return true;
 }
@@ -189,144 +216,63 @@ auto QD4310::error_detect() -> ErrorCode {
     return error_code;
 }
 
-void QD4310::restore_calibration() {
-    setPID(FOC_SPEED_KP, FOC_SPEED_KI, FOC_SPEED_KD,
-           FOC_ANGLE_KP, FOC_ANGLE_KI, FOC_ANGLE_KD);
-    setLimit(FOC_MAX_SPEED, FOC_MAX_CURRENT);
-    setID(0);
-    setTimeout(0);
-    setUartBaudRate(115200);
-
-    freeze_storage(
-        static_cast<StorageStatus>(STORAGE_PID_PARAMETER_OK | // 储存PID参数
-                                   STORAGE_PLUG_OK)           // 储存ID
-    );
+void QD4310::restore_parameters() {
+    set_PID(FOC_SPEED_KP, FOC_SPEED_KI, FOC_SPEED_KD,
+            FOC_ANGLE_KP, FOC_ANGLE_KI, FOC_ANGLE_KD);
+    set_limit(FOC_MAX_SPEED, FOC_MAX_CURRENT);
+    set_id(0);
+    set_timeout(0);
+    set_uart_baudrate(115200);
 }
 
-void QD4310::load_storage_calibration() {
-    uint8_t storage_magic;
-    storage.read(0x000, &storage_magic, sizeof(storage_magic));
-    if (storage_magic != STORAGE_MAGIC) { return; } // 如果魔术字不对,则说明没有校准数据
+bool QD4310::store_parameters() {
+    const Parameters parameters{
+        pid_speed.kp, pid_speed.ki, pid_speed.kd,
+        pid_angle.kp, pid_angle.ki, pid_angle.kd,
+        max_speed, max_current, timeout, uart_baudrate, id
+    };
+    return store_record(PARAMETERS_ADDRESS, &parameters, sizeof(parameters));
+}
 
-    StorageStatus storage_status;
-    storage.read(0x010, &storage_status, sizeof(storage_status));
-    if ((storage_status & STORAGE_BASE_CALIBRATE_OK) == STORAGE_BASE_CALIBRATE_OK) {
-        // 如果基础校准数据正常,则读取
-        storage.read(0x100, &encoder_direction, sizeof(encoder_direction));
-        storage.read(0x110, &zero_electric_angle, sizeof(zero_electric_angle));
-        storage.read(0x120, &iu_offset, sizeof(iu_offset));
-        storage.read(0x130, &iv_offset, sizeof(iv_offset));
-        storage.read(0x140, &phase_resistance, sizeof(phase_resistance));
-        storage.read(0x150, &phase_inductance, sizeof(phase_inductance));
+void QD4310::load_storage() {
+    BaseCalibration calibration;
+    if (load_record(BASE_CALIBRATION_ADDRESS, &calibration, sizeof(calibration))) {
+        zero_electric_angle = calibration.zero_electric_angle;
+        iu_offset = calibration.iu_offset;
+        iv_offset = calibration.iv_offset;
+        phase_resistance = calibration.phase_resistance;
+        phase_inductance = calibration.phase_inductance;
+        encoder_direction = calibration.encoder_direction;
         calibrated = true;
     }
-    if ((storage_status & STORAGE_PID_PARAMETER_OK) == STORAGE_PID_PARAMETER_OK) {
-        storage.read(0x200, &pid_speed.kp, sizeof(pid_speed.kp));
-        storage.read(0x210, &pid_speed.ki, sizeof(pid_speed.ki));
-        storage.read(0x220, &pid_speed.kd, sizeof(pid_speed.kd));
-        storage.read(0x230, &pid_angle.kp, sizeof(pid_angle.kp));
-        storage.read(0x240, &pid_angle.ki, sizeof(pid_angle.ki));
-        storage.read(0x250, &pid_angle.kd, sizeof(pid_angle.kd));
-        storage.read(0x260, &max_speed, sizeof(max_speed));
-        storage.read(0x270, &max_current, sizeof(max_current));
+
+    Parameters parameters{};
+    if (load_record(PARAMETERS_ADDRESS, &parameters, sizeof(parameters))) {
+        set_PID(parameters.speed_kp, parameters.speed_ki, parameters.speed_kd,
+                parameters.angle_kp, parameters.angle_ki, parameters.angle_kd);
+        set_limit(parameters.max_speed, parameters.max_current);
+        set_id(parameters.id);
+        set_timeout(parameters.timeout);
+        set_uart_baudrate(parameters.uart_baud_rate);
     }
-    if ((storage_status & STORAGE_PLUG_OK) == STORAGE_PLUG_OK) {
-        storage.read(0x300, &ID, sizeof(ID));
-        storage.read(0x310, &uart_baud_rate, sizeof(uart_baud_rate));
-        setUartBaudRate(uart_baud_rate); // 配置UART波特率
-        storage.read(0x320, &timeout, sizeof(timeout));
-    }
-    if ((storage_status & STORAGE_ZERO_POS_OK) == STORAGE_ZERO_POS_OK) {
-        storage.read(0x400, &zero_pos, sizeof(zero_pos));
-    }
-    if ((storage_status & STORAGE_ANTICOGGING_CALIBRATE_OK) == STORAGE_ANTICOGGING_CALIBRATE_OK) {
-        storage.read(0x800, anticogging_map, sizeof(anticogging_map));
-        anticogging_calibrated = true;
-    }
+
+    load_record(ZERO_POSITION_ADDRESS, &zero_pos, sizeof(zero_pos));
+    anticogging_calibrated = load_record(ANTICOGGING_ADDRESS, anticogging_map, map_len * sizeof(*anticogging_map));
 }
 
-/**
- * @brief 储存校准数据
- * @param storage_type 储存数据类型
- */
-void QD4310::freeze_storage(const StorageStatus storage_type) {
-    static uint8_t storage_buffer[0x100];
-    uint8_t storage_magic;
-    StorageStatus storage_status;
-    storage.read(0x000, &storage_magic, sizeof(storage_magic));
-    // 如果魔术字不对,则清零所有储存标志
-    if (storage_magic != STORAGE_MAGIC) {
-        storage_magic = STORAGE_MAGIC;
-        storage_status = STORAGE_NONE;
-        std::fill_n(storage_buffer, sizeof(storage_buffer), 0);
-        *reinterpret_cast<decltype(storage_magic) *>(&storage_buffer[0x000]) = storage_magic;
-        *reinterpret_cast<decltype(storage_status) *>(&storage_buffer[0x010]) = storage_status;
-        storage.write(0x000, storage_buffer, 0x020);
-    }
-
-    storage.read(0x010, &storage_status, 1);
-    if ((storage_type & STORAGE_BASE_CALIBRATE_OK) == STORAGE_BASE_CALIBRATE_OK) {
-        // 储存基础校准数据
-        std::fill_n(storage_buffer, sizeof(storage_buffer), 0);
-        *reinterpret_cast<decltype(encoder_direction) *>(&storage_buffer[0x000]) = encoder_direction;
-        *reinterpret_cast<decltype(zero_electric_angle) *>(&storage_buffer[0x010]) = zero_electric_angle;
-        *reinterpret_cast<decltype(iu_offset) *>(&storage_buffer[0x020]) = iu_offset;
-        *reinterpret_cast<decltype(iv_offset) *>(&storage_buffer[0x030]) = iv_offset;
-        *reinterpret_cast<decltype(phase_resistance) *>(&storage_buffer[0x040]) = phase_resistance;
-        *reinterpret_cast<decltype(phase_inductance) *>(&storage_buffer[0x050]) = phase_inductance;
-        storage.write(0x100, storage_buffer, 0x060);
-    }
-    if ((storage_type & STORAGE_PID_PARAMETER_OK) == STORAGE_PID_PARAMETER_OK) {
-        // 储存PID参数
-        std::fill_n(storage_buffer, sizeof(storage_buffer), 0);
-        *reinterpret_cast<decltype(pid_speed.kp) *>(&storage_buffer[0x000]) = pid_speed.kp;
-        *reinterpret_cast<decltype(pid_speed.ki) *>(&storage_buffer[0x010]) = pid_speed.ki;
-        *reinterpret_cast<decltype(pid_speed.kd) *>(&storage_buffer[0x020]) = pid_speed.kd;
-        *reinterpret_cast<decltype(pid_angle.kp) *>(&storage_buffer[0x030]) = pid_angle.kp;
-        *reinterpret_cast<decltype(pid_angle.ki) *>(&storage_buffer[0x040]) = pid_angle.ki;
-        *reinterpret_cast<decltype(pid_angle.kd) *>(&storage_buffer[0x050]) = pid_angle.kd;
-        *reinterpret_cast<decltype(max_speed) *>(&storage_buffer[0x060]) = max_speed;
-        *reinterpret_cast<decltype(max_current) *>(&storage_buffer[0x070]) = max_current;
-        storage.write(0x200, storage_buffer, 0x080);
-    }
-    if ((storage_type & STORAGE_PLUG_OK) == STORAGE_PLUG_OK) {
-        std::fill_n(storage_buffer, sizeof(storage_buffer), 0);
-        *reinterpret_cast<decltype(ID) *>(&storage_buffer[0x000]) = ID;                         // 储存ID
-        *reinterpret_cast<decltype(uart_baud_rate) *>(&storage_buffer[0x010]) = uart_baud_rate; // 储存波特率
-        *reinterpret_cast<decltype(timeout) *>(&storage_buffer[0x020]) = timeout;               // 储存timeout
-        storage.write(0x300, storage_buffer, 0x030);
-    }
-    if ((storage_type & STORAGE_ZERO_POS_OK) == STORAGE_ZERO_POS_OK) {
-        // 储存位置零点
-        storage.write(0x400, &zero_pos, sizeof(zero_pos));
-    }
-    if ((storage_type & STORAGE_ANTICOGGING_CALIBRATE_OK) == STORAGE_ANTICOGGING_CALIBRATE_OK) {
-        // 储存齿槽转矩补偿表
-        storage.write(0x800, anticogging_map, sizeof(anticogging_map));
-    }
-
-    // 更新储存状态
-    storage_status = static_cast<StorageStatus>(storage_status | storage_type);
-    storage.write(0x010, &storage_status, sizeof(storage_status));
+bool QD4310::load_record(const uint32_t address, void *data, const uint32_t size) {
+    uint32_t magic;
+    return storage.read(address + size, &magic, sizeof(magic)) && magic == STORAGE_MAGIC &&
+           storage.read(address, data, size);
 }
 
-/**
- * @brief 清除校准数据
- * @param storage_type 储存数据类型
- */
-void QD4310::clear_storage(const StorageStatus storage_type) const {
-    uint8_t storage_magic;
-    StorageStatus storage_status;
-    storage.read(0x000, &storage_magic, sizeof(storage_magic));
-    // 如果魔术字不对,则清零所有储存标志
-    if (storage_magic != STORAGE_MAGIC) {
-        storage_magic = STORAGE_MAGIC;
-        storage_status = STORAGE_NONE;
-        storage.write(0x000, &storage_magic, sizeof(storage_magic));
-        storage.write(0x010, &storage_status, sizeof(storage_status));
-    }
-    // 更新储存状态
-    storage.read(0x010, &storage_status, 1);
-    storage_status = static_cast<StorageStatus>(storage_status & ~storage_type);
-    storage.write(0x010, &storage_status, sizeof(storage_status));
+bool QD4310::store_record(const uint32_t address, const void *data, const uint32_t size) {
+    const Storage::WriteItem items[]{
+        {address, data, size},
+        {address + size, &STORAGE_MAGIC, sizeof(STORAGE_MAGIC)}
+    };
+    vTaskSuspendAll();
+    const bool success = storage.write_items(items, 2);
+    xTaskResumeAll();
+    return success;
 }

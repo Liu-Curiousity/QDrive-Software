@@ -138,7 +138,7 @@ void StartCommunicateTask(void *argument) {
     while (true) {
         xQueueReceive(xQueue1, &rx_command, portMAX_DELAY);
         if (!RxPack::is_CmdType(rx_command.rx_data.fields.cmd_type)) continue;
-        qd4310.feedTimeout(); // 喂狗,重置超时计时器
+        qd4310.feed_timeout(); // 喂狗,重置超时计时器
 
         bool status = false;
         switch (rx_command.rx_data.fields.cmd_type) {
@@ -185,14 +185,14 @@ void StartCommunicateTask(void *argument) {
                 status = true;
                 break;
             case RxPack::CmdType::SetZeroPos: // 设置零点
-                status = qd4310.setZeroPosition();
+                status = qd4310.set_zero_position();
                 break;
             default:
                 status = false;
                 break;
         }
         static TxPack tx_pack{};
-        tx_pack.id = qd4310.ID;
+        tx_pack.id = qd4310.get_id();
         tx_pack.data.motor_state = qd4310.is_started() | status << 1 |
                                    static_cast<uint8_t>(qd4310.get_ctrl_type()) << 4; // 电机状态
         tx_pack.data.error_code = qd4310.error_code;                                  // 错误码
@@ -246,7 +246,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
             /*读取数据*/
             if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &RxHeader, rx_command.rx_data.raw) != HAL_OK) break;
             // 如果是自己ID的报文且数据长度匹配,进行处理
-            if (RxHeader.Identifier == CAN_ID_BASE_RX + qd4310.ID && RxHeader.DataLength == 3) {
+            if (RxHeader.Identifier == CAN_ID_BASE_RX + qd4310.get_id() && RxHeader.DataLength == 3) {
                 xQueueSendToBackFromISR(xQueue1, &rx_command, &xHigherPriorityTaskWoken);
             }
         }
@@ -273,7 +273,7 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
         static RxPack rx_command{.rx_data = {}, .plug = RxPack::PlugType::UART};
         // 如果是自己ID的报文、数据长度匹配且CRC8校验通过,进行处理
         // id:1 byte, cmd:1 byte, data:2 bytes, crc8:1 byte
-        if (UART_RxBuffer[0] == qd4310.ID && Size == 5 &&
+        if (UART_RxBuffer[0] == qd4310.get_id() && Size == 5 &&
             CRC8(UART_RxBuffer, Size - 1, 0x07, 0x00, 0x00, false, false) == UART_RxBuffer[4]) {
             std::copy_n(UART_RxBuffer + 1, 3, rx_command.rx_data.raw);
             xQueueSendToBackFromISR(xQueue1, &rx_command, &xHigherPriorityTaskWoken);
@@ -299,7 +299,7 @@ bool CAN_Transmit(uint8_t length, uint8_t *pdata) {
         CAN_ID_BASE_TX, FDCAN_STANDARD_ID, FDCAN_DATA_FRAME, FDCAN_DLC_BYTES_8, FDCAN_ESI_ACTIVE,
         FDCAN_BRS_OFF, FDCAN_CLASSIC_CAN, FDCAN_NO_TX_EVENTS, 0
     };
-    TxHeader.Identifier = CAN_ID_BASE_TX + qd4310.ID;
+    TxHeader.Identifier = CAN_ID_BASE_TX + qd4310.get_id();
     TxHeader.DataLength = length;
     return HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, pdata) == HAL_OK;
 }
