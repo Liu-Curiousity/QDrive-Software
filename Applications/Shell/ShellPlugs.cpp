@@ -61,12 +61,14 @@ public:
         print_len("Motor Status:");
         print_len("  ID           : %03d", qd4310.ID);
         print_len("  Status       : %s", qd4310.is_started() ? "enabled" : "disabled");
-        print_len("  CtrlMode     : %s ctrl",
-                  qd4310.get_ctrl_type() == CtrlType::CurrentCtrl ? CtrlItems[0].name :
-                  qd4310.get_ctrl_type() == CtrlType::SpeedCtrl ? CtrlItems[1].name :
-                  qd4310.get_ctrl_type() == CtrlType::AngleCtrl ? CtrlItems[2].name :
-                  qd4310.get_ctrl_type() == CtrlType::StepAngleCtrl ? CtrlItems[3].name :
-                  qd4310.get_ctrl_type() == CtrlType::LowSpeedCtrl ? CtrlItems[4].name : "Unknown");
+        const char *ctrl_name = "Unknown";
+        for (const auto& item : CtrlItems) {
+            if (item.type == qd4310.get_ctrl_type()) {
+                ctrl_name = item.name;
+                break;
+            }
+        }
+        print_len("  CtrlMode     : %s ctrl", ctrl_name);
         print_len("  Current      : %.3f A", qd4310.get_current());
         print_len("  Speed        : %.3f rad/s", qd4310.get_speed());
         print_len("  Angle        : %.3f rad", qd4310.get_angle());
@@ -141,17 +143,20 @@ public:
     }
 
     static void foc_ctrl_help() {
-        print_len(
-            "Usage: ctrl [CONFIG_PARAM VALUE | key=value]");
+        print_len("Usage: ctrl MODE VALUE [PARAM ...] | MODE=VALUE [PARAM ...]");
         print_len("");
         print_len("Examples:");
         print_len("  ctrl %s 100", CtrlItems[1].name);
         print_len("  ctrl %s=100", CtrlItems[1].name);
+        print_len("  ctrl speed 100 50");
+        print_len("  ctrl angle 1.57 10 20");
+        print_len("  ctrl mit 1.57 0 1 0.1 0");
         print_len("  ctrl --help");
         print_len("");
         print_len("Control Parameters:");
         for (const auto& item : CtrlItems) {
-            print_len("  %-14s : %s (%s)", item.name, item.description, item.unit);
+            print_len("  %-14s : %s", item.name, item.description);
+            print_len("    %s", item.parameters);
         }
     }
 
@@ -168,25 +173,33 @@ public:
 
         char *key = argv[1];
         const char *value = parse_key_value_arg(key);
-        if (!value && argc >= 3)
-            value = argv[2];
 
         const auto *ctrl_item = Item::find_item(CtrlItems, key);
-        if (!ctrl_item || !ctrl_item->set_value) {
+        if (!ctrl_item) {
             print_len(PROMPT_UNKNOW_TARGET(ctrl, key));
             return;
         }
-        if (!value) {
-            print_len(PROMPT_MISSING_VALUE_FOR(ctrl, key));
+        const int value_count = argc - 2 + (value ? 1 : 0);
+        if (value_count < ctrl_item->min_args || value_count > ctrl_item->max_args || (value && !*value)) {
+            print_len("Invalid arguments for ctrl [%s]", key);
+            print_len("Usage: ctrl %s %s", key, ctrl_item->parameters);
             return;
         }
-        const float valf = atof_lite(value);
-        if (!ctrl_item->set_value(valf)) {
+        float values[5] = {};
+        int count = 0;
+        if (value) values[count++] = atof_lite(value);
+        for (int i = 2; i < argc; ++i) {
+            values[count++] = atof_lite(argv[i]);
+        }
+        if (!qd4310.ctrl(ctrl_item->type, values[0], values[1], values[2], values[3], values[4])) {
             print_len("Ctrl [%s] failed", key);
             return;
         }
-        print("Setting [%s] = ", key);
-        print_len(ctrl_item->format, valf);
+        print("Setting [%s] =", key);
+        for (int i = 0; i < count; ++i) {
+            print(" %.3g", values[i]);
+        }
+        print_len("");
     }
 
     static void foc_enable() {
@@ -377,12 +390,13 @@ private:
         void (*print_value)(const Item&);
         bool (*set_value)(float);
 
-        template <size_t N>
-        static const Item* find_item(const Item (&items)[N], const char *key) {
+        template <typename T, size_t N>
+        static const T* find_item(const T (&items)[N], const char *key) {
             return find_item(items, N, key);
         }
 
-        static const Item* find_item(const Item items[], const size_t N, const char *key) {
+        template <typename T>
+        static const T* find_item(const T items[], const size_t N, const char *key) {
             for (size_t i = 0; i < N; ++i) {
                 if (strcmp(items[i].name, key) == 0) return &items[i];
             }
@@ -537,46 +551,39 @@ private:
         },
     };
 
-    inline static const Item CtrlItems[] = {
+    struct CtrlItem {
+        const char *name;
+        const char *description;
+        const char *parameters;
+        CtrlType type;
+        uint8_t min_args;
+        uint8_t max_args;
+    };
+
+    inline static const CtrlItem CtrlItems[] = {
         {
-            "current", "Set current in Q axis", "A", "%.3g",
-            nullptr,
-            [](const float value) {
-                qd4310.ctrl(CtrlType::CurrentCtrl, value);
-                return true;
-            }
+            "current", "Set current in Q axis", "current(A)",
+            CtrlType::CurrentCtrl, 1, 1
         },
         {
-            "speed", "Set speed", "rad/s", "%.3g",
-            nullptr,
-            [](const float value) {
-                qd4310.ctrl(CtrlType::SpeedCtrl, value);
-                return true;
-            }
+            "speed", "Set speed", "speed(rad/s) [accel(rad/s^2)]",
+            CtrlType::SpeedCtrl, 1, 2
         },
         {
-            "angle", "Set angle", "rad", "%.3g",
-            nullptr,
-            [](const float value) {
-                qd4310.ctrl(CtrlType::AngleCtrl, value);
-                return true;
-            }
+            "angle", "Set angle", "angle(rad) [speed(rad/s) [accel(rad/s^2)]]",
+            CtrlType::AngleCtrl, 1, 3
         },
         {
-            "step_angle", "Step an specific angle", "rad", "%.3g",
-            nullptr,
-            [](const float value) {
-                qd4310.ctrl(CtrlType::StepAngleCtrl, value);
-                return true;
-            }
+            "step_angle", "Step an specific angle", "angle(rad) [speed(rad/s) [accel(rad/s^2)]]",
+            CtrlType::StepAngleCtrl, 1, 3
         },
         {
-            "low_speed", "Set speed by increasing angle", "rad/s", "%.3g",
-            nullptr,
-            [](const float value) {
-                qd4310.ctrl(CtrlType::LowSpeedCtrl, value);
-                return true;
-            }
+            "low_speed", "Set speed by increasing angle", "speed(rad/s) [accel(rad/s^2)]",
+            CtrlType::LowSpeedCtrl, 1, 2
+        },
+        {
+            "mit", "Set MIT control targets", "angle(rad) speed(rad/s) kp(A/rad) kd(A*s/rad) current(A)",
+            CtrlType::MitCtrl, 5, 5
         },
     };
 };

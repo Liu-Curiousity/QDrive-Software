@@ -89,9 +89,7 @@ public:
      * @param ctrl_type 控制类型
      * @return 设置成功返回true,失败返回false
      */
-    bool ctrl(CtrlType ctrl_type, float value,
-              float param1 = INFINITY, float param2 = INFINITY,
-              float param3 = INFINITY, float param4 = INFINITY);
+    bool ctrl(CtrlType ctrl_type, float value, float param1 = 0, float param2 = 0, float param3 = 0, float param4 = 0);
 
     /**
      * @brief 设置电机ID

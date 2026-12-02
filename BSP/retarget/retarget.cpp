@@ -41,10 +41,11 @@ void CDC_TransmitCplt_FS_Callback() {
 
 signed short shellRead(char *data, unsigned short len) {
     signed short i = 0;
-    for (i = 0; i < len && !rx_queue.isEmpty(); ++i, ++data) {
-        rx_queue.dequeue(*data);
-    }
-    if (rx_queue.isEmpty())
+    HAL_NVIC_DisableIRQ(USB_LP_IRQn);
+    for (; i < len && rx_queue.dequeue(*data); ++i, ++data) {}
+    const bool empty = rx_queue.isEmpty();
+    HAL_NVIC_EnableIRQ(USB_LP_IRQn);
+    if (empty)
         delay(1); // 延时1ms,因为shellTask是死循环一点delay都没有,为了让IDLE线程能够运行以释放内存等
     return i;
 }
