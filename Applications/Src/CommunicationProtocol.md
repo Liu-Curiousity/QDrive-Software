@@ -1,6 +1,8 @@
 # QDrive CAN通信协议
 
-#### 波特率：`1Mbps`
+#### 波特率
+
+默认 `1 Mbps`，支持 `125 kbps`、`250 kbps`、`500 kbps` 等当前 CAN 时钟能精确分频的速率。通过 Shell 执行 `config can.baud_rate=500000` 可切换到 `500 kbps`，立即生效。执行 `store` 后，重启会恢复已保存的波特率。
 
 ## 控制报文
 

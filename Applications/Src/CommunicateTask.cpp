@@ -24,15 +24,16 @@
 
 #include <algorithm>
 
+#include "util.h"
 #include "task_public.h"
 #include "fdcan.h"
 #include "usart.h"
 #include "QD4310.h"
-#include <numbers>
 
 #include "FreeRTOS.h"
 #include "QDrive_cfg.h"
 #include "queue.h"
+#include "task.h"
 
 using namespace std;
 
@@ -115,11 +116,45 @@ struct TxPack {
 };
 
 extern QD4310 qd4310;
-uint8_t UART_RxBuffer[sizeof(RxPack::rx_data) + 2]; // UART接收缓冲区
-bool FDCAN_Filter_INIT(FDCAN_HandleTypeDef *hfdcan);
-bool CAN_Transmit(uint8_t length, uint8_t *pdata);
-uint8_t CRC8(const uint8_t *data, uint32_t len, uint8_t polynomial, uint8_t init,
-             uint8_t xor_out, bool input_invert, bool output_invert);
+static uint8_t UART_RxBuffer[sizeof(RxPack::rx_data) + 2]; // UART接收缓冲区
+
+static bool config_can_filter(FDCAN_HandleTypeDef *hfdcan) {
+    FDCAN_FilterTypeDef Filter;
+    Filter.IdType = FDCAN_STANDARD_ID;
+    Filter.FilterIndex = 0;
+    Filter.FilterType = FDCAN_FILTER_RANGE;
+    Filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
+    Filter.FilterID1 = CAN_ID_BASE_RX;
+    Filter.FilterID2 = CAN_ID_BASE_RX + UINT8_MAX;
+
+    return HAL_FDCAN_ConfigFilter(hfdcan, &Filter) == HAL_OK &&
+           HAL_FDCAN_ConfigGlobalFilter(hfdcan, FDCAN_REJECT, FDCAN_REJECT,
+                                        FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE) == HAL_OK;
+}
+
+static bool can_transmit(const uint8_t length, const uint8_t *pdata) {
+    /*定义CAN数据包头*/
+    static FDCAN_TxHeaderTypeDef TxHeader = {
+        CAN_ID_BASE_TX, FDCAN_STANDARD_ID, FDCAN_DATA_FRAME, FDCAN_DLC_BYTES_8, FDCAN_ESI_ACTIVE,
+        FDCAN_BRS_OFF, FDCAN_CLASSIC_CAN, FDCAN_NO_TX_EVENTS, 0
+    };
+    TxHeader.Identifier = CAN_ID_BASE_TX + qd4310.get_id();
+    TxHeader.DataLength = length;
+    return HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, pdata) == HAL_OK;
+}
+
+static bool start_can_receive(FDCAN_HandleTypeDef *hfdcan) {
+    return HAL_FDCAN_Start(hfdcan) == HAL_OK &&
+           HAL_FDCAN_ActivateNotification(hfdcan, FDCAN_IT_RX_FIFO0_NEW_MESSAGE | FDCAN_IT_BUS_OFF, 0) == HAL_OK;
+}
+
+static bool start_uart_receive(UART_HandleTypeDef *huart) {
+    if (HAL_UARTEx_ReceiveToIdle_DMA(huart, UART_RxBuffer, sizeof(UART_RxBuffer)) == HAL_OK) {
+        __HAL_DMA_DISABLE_IT(huart->hdmarx, DMA_IT_HT); // 关闭DMA半传输中断
+        return true;
+    }
+    return false;
+}
 
 xQueueHandle xQueue1;
 
@@ -129,10 +164,10 @@ void StartCommunicateTask(void *argument) {
     while (!qd4310.is_enabled())
         delay(10);
     // 2.初始化CAN并开启CAN接收
-    FDCAN_Filter_INIT(&hfdcan1);
+    config_can_filter(&hfdcan1);
+    start_can_receive(&hfdcan1);
     // 3.开启UART接收
-    HAL_UARTEx_ReceiveToIdle_DMA(&huart3, UART_RxBuffer, sizeof(UART_RxBuffer));
-    __HAL_DMA_DISABLE_IT(huart3.hdmarx, DMA_IT_HT); // 关闭DMA半传输中断
+    start_uart_receive(&huart3);
 
     RxPack rx_command;
     while (true) {
@@ -198,11 +233,11 @@ void StartCommunicateTask(void *argument) {
         tx_pack.data.error_code = qd4310.error_code;                                  // 错误码
         tx_pack.data.current = qd4310.get_current() / 10 * INT16_MAX;                 // Q轴电流
         tx_pack.data.speed = qd4310.get_speed() / MAX_SPEED * INT16_MAX;              // 电机转速
-        tx_pack.data.angle = qd4310.get_angle() / MAX_ANGLE * UINT16_MAX;              // 电机角度
+        tx_pack.data.angle = qd4310.get_angle() / MAX_ANGLE * UINT16_MAX;             // 电机角度
         tx_pack.crc8 = CRC8(reinterpret_cast<uint8_t *>(&tx_pack), sizeof(tx_pack) - 1, 0x07, 0x00, 0x00, false, false);
         // 根据不同的接口类型发送反馈报文
         if (rx_command.plug == RxPack::PlugType::CAN) {
-            CAN_Transmit(sizeof(tx_pack.raw), tx_pack.raw);
+            can_transmit(sizeof(tx_pack.raw), tx_pack.raw);
         } else if (rx_command.plug == RxPack::PlugType::UART) {
             HAL_UART_Transmit_DMA(&huart3, tx_pack.raw, sizeof(tx_pack.raw));
         } else if (rx_command.plug == RxPack::PlugType::PWM) {} else {}
@@ -215,22 +250,31 @@ void StartCommunicateTask(void *argument) {
 }
 
 /**
- * @brief CAN外设初始化函数
+ * @brief 设置CAN波特率
  * */
-bool FDCAN_Filter_INIT(FDCAN_HandleTypeDef *hfdcan) {
-    FDCAN_FilterTypeDef Filter;
-    Filter.IdType = FDCAN_STANDARD_ID;
-    Filter.FilterIndex = 0;
-    Filter.FilterType = FDCAN_FILTER_RANGE;
-    Filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
-    Filter.FilterID1 = CAN_ID_BASE_RX;
-    Filter.FilterID2 = CAN_ID_BASE_RX + UINT8_MAX;
+bool CAN_SetBaudRate(const uint32_t baudrate) {
+    if (baudrate == 0 || baudrate > 1'000'000) return false;
 
-    return HAL_FDCAN_ConfigFilter(hfdcan, &Filter) == HAL_OK &&
-           HAL_FDCAN_ConfigGlobalFilter(hfdcan, FDCAN_REJECT, FDCAN_REJECT,
-                                        FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE) == HAL_OK &&
-           HAL_FDCAN_Start(hfdcan) == HAL_OK &&
-           HAL_FDCAN_ActivateNotification(hfdcan, FDCAN_IT_RX_FIFO0_NEW_MESSAGE | FDCAN_IT_BUS_OFF, 0) == HAL_OK;
+    auto& init = hfdcan1.Init;
+    const uint32_t clock = HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_FDCAN);
+    const uint32_t bit_clock = baudrate * (1 + init.NominalTimeSeg1 + init.NominalTimeSeg2);
+    const uint32_t prescaler = clock / bit_clock;
+    if (!IS_FDCAN_NOMINAL_PRESCALER(prescaler) || clock % bit_clock != 0) return false;
+
+    vTaskSuspendAll();
+    HAL_NVIC_DisableIRQ(FDCAN1_IT0_IRQn);
+    HAL_NVIC_DisableIRQ(FDCAN1_IT1_IRQn);
+    const bool running = hfdcan1.State == HAL_FDCAN_STATE_BUSY;
+    bool success = !running || HAL_FDCAN_Stop(&hfdcan1) == HAL_OK;
+    if (success) {
+        init.NominalPrescaler = prescaler;
+        success = HAL_FDCAN_Init(&hfdcan1) == HAL_OK && (
+                      !running || (config_can_filter(&hfdcan1) && start_can_receive(&hfdcan1)));
+    }
+    HAL_NVIC_EnableIRQ(FDCAN1_IT0_IRQn);
+    HAL_NVIC_EnableIRQ(FDCAN1_IT1_IRQn);
+    xTaskResumeAll();
+    return success;
 }
 
 /**
@@ -279,8 +323,7 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
             xQueueSendToBackFromISR(xQueue1, &rx_command, &xHigherPriorityTaskWoken);
         }
         std::fill_n(UART_RxBuffer, sizeof(UART_RxBuffer), 0);
-        HAL_UARTEx_ReceiveToIdle_DMA(&huart3, UART_RxBuffer, sizeof(UART_RxBuffer));
-        __HAL_DMA_DISABLE_IT(huart3.hdmarx, DMA_IT_HT); // 关闭DMA半传输中断
+        start_uart_receive(huart);
         portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
     }
 }
@@ -288,49 +331,6 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
     if (huart == &huart3) {
         __HAL_UNLOCK(huart);
-        HAL_UARTEx_ReceiveToIdle_DMA(huart, UART_RxBuffer, sizeof(UART_RxBuffer));
-        __HAL_DMA_DISABLE_IT(huart3.hdmarx, DMA_IT_HT); // 关闭DMA半传输中断
+        start_uart_receive(huart);
     }
-}
-
-bool CAN_Transmit(uint8_t length, uint8_t *pdata) {
-    /*定义CAN数据包头*/
-    static FDCAN_TxHeaderTypeDef TxHeader = {
-        CAN_ID_BASE_TX, FDCAN_STANDARD_ID, FDCAN_DATA_FRAME, FDCAN_DLC_BYTES_8, FDCAN_ESI_ACTIVE,
-        FDCAN_BRS_OFF, FDCAN_CLASSIC_CAN, FDCAN_NO_TX_EVENTS, 0
-    };
-    TxHeader.Identifier = CAN_ID_BASE_TX + qd4310.get_id();
-    TxHeader.DataLength = length;
-    return HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, pdata) == HAL_OK;
-}
-
-/**
- * @brief 反转字节(按bit反转)
- * */
-static uint8_t ReverseBits(uint8_t data) {
-    data = ((data & 0x55) << 1) | ((data & 0xAA) >> 1);
-    data = ((data & 0x33) << 2) | ((data & 0xCC) >> 2);
-    data = ((data & 0x0F) << 4) | ((data & 0xF0) >> 4);
-    return data;
-}
-
-uint8_t CRC8(const uint8_t *data, uint32_t len, uint8_t polynomial, uint8_t init,
-             uint8_t xor_out, bool input_invert, bool output_invert) {
-    /**1.校验参数**/
-    assert_param(data != nullptr);
-    assert_param(len > 0);
-    /**2.变量定义**/
-    uint8_t crc = init;
-    /**3.计算**/
-    do {
-        crc ^= input_invert ? ReverseBits(*(data++)) : *(data++);
-        for (uint8_t i = 0; i < 8; ++i) {
-            if (crc & 0x80) {
-                crc = (crc << 1) ^ polynomial;
-            } else {
-                crc <<= 1;
-            }
-        }
-    } while (--len);
-    return output_invert ? ReverseBits(crc ^ xor_out) : (crc ^ xor_out);
 }

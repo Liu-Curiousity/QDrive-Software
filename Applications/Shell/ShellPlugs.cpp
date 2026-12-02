@@ -411,7 +411,7 @@ private:
             },
             [](float value) {
                 qd4310.set_PID(value, std::nullopt, std::nullopt,
-                              std::nullopt, std::nullopt, std::nullopt);
+                               std::nullopt, std::nullopt, std::nullopt);
                 return true;
             }
         },
@@ -422,7 +422,7 @@ private:
             },
             [](float value) {
                 qd4310.set_PID(std::nullopt, value, std::nullopt,
-                              std::nullopt, std::nullopt, std::nullopt);
+                               std::nullopt, std::nullopt, std::nullopt);
                 return true;
             }
         },
@@ -433,7 +433,7 @@ private:
             },
             [](float value) {
                 qd4310.set_PID(std::nullopt, std::nullopt, value,
-                              std::nullopt, std::nullopt, std::nullopt);
+                               std::nullopt, std::nullopt, std::nullopt);
                 return true;
             }
         },
@@ -444,7 +444,7 @@ private:
             },
             [](float value) {
                 qd4310.set_PID(std::nullopt, std::nullopt, std::nullopt,
-                              value, std::nullopt, std::nullopt);
+                               value, std::nullopt, std::nullopt);
                 return true;
             }
         },
@@ -455,7 +455,7 @@ private:
             },
             [](float value) {
                 qd4310.set_PID(std::nullopt, std::nullopt, std::nullopt,
-                              std::nullopt, value, std::nullopt);
+                               std::nullopt, value, std::nullopt);
                 return true;
             }
         },
@@ -466,7 +466,7 @@ private:
             },
             [](float value) {
                 qd4310.set_PID(std::nullopt, std::nullopt, std::nullopt,
-                              std::nullopt, std::nullopt, value);
+                               std::nullopt, std::nullopt, value);
                 return true;
             }
         },
@@ -479,7 +479,8 @@ private:
                     print(self.format, qd4310.max_speed);
             },
             [](float value) {
-                return qd4310.set_limit(value, std::nullopt);
+                qd4310.set_speed_limit(value);
+                return true;
             }
         },
         {
@@ -491,7 +492,8 @@ private:
                     print(self.format, qd4310.max_current);
             },
             [](const float value) {
-                return qd4310.set_limit(std::nullopt, value);
+                qd4310.set_current_limit(value);
+                return true;
             }
         },
         {
@@ -510,12 +512,18 @@ private:
             }
         },
         {
-            "can.baud_rate", "CAN bus baud rate (fixed)", "bps", "%u",
+            "can.baud_rate", "CAN bus baud rate (up to 1M)", "bps", "%u",
             [](const Item& self) {
-                (void)self;
-                print("1'000'000");
+                print(self.format, qd4310.get_can_baudrate());
             },
-            nullptr
+            [](const float value) {
+                if (!(value >= 1 && value <= 1'000'000) || value != std::trunc(value) ||
+                    !qd4310.set_can_baudrate(static_cast<uint32_t>(value))) {
+                    print_len("Unsupported CAN baud rate");
+                    return false;
+                }
+                return true;
+            }
         },
         {
             "id", "ID of the motor (0-255)", nullptr, "%03u",

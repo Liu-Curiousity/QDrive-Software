@@ -72,26 +72,14 @@ public:
     CalibrationStatus calibrate();
     void anticogging_calibrate();
 
+    [[nodiscard]] auto get_angle() const { return wrap(QDriveExt::get_angle() - zero_pos); };
     [[nodiscard]] auto get_id() const { return id; }
     [[nodiscard]] auto get_timeout() const { return timeout; }
     [[nodiscard]] auto get_uart_baudrate() const { return uart_baudrate; }
+    [[nodiscard]] auto get_can_baudrate() const { return can_baudrate; }
 
-    /**
-     * @brief 错误检测函数,用于检测电机是否有错误,并在有错误时停止电机
-     * @note 此函数需以1kHz调用
-     * @return ErrorCode 错误码
-     */
-    ErrorCode error_detect();
-
-    // 获取电机角度,单位rad
-    [[nodiscard]] float get_angle() const;
-
-    /**
-     * @brief QD4310控制设置函数
-     * @param ctrl_type 控制类型
-     * @return 设置成功返回true,失败返回false
-     */
-    bool ctrl(CtrlType ctrl_type, float value, float param1 = 0, float param2 = 0, float param3 = 0, float param4 = 0);
+    void set_speed_limit(const float speed_limit) { max_speed = speed_limit; }
+    void set_current_limit(const float current_limit) { max_current = current_limit; }
 
     /**
      * @brief 设置电机ID
@@ -106,14 +94,6 @@ public:
      * @return 设置成功返回true,失败返回false
     */
     bool set_timeout(float new_timeout);
-
-    /**
-     * @brief 喂狗函数,用于喂养超时计时器
-     */
-    void feed_timeout() {
-        timeout_time = 0.0f;
-        error_code = static_cast<ErrorCode>(error_code & ~TimeoutError);
-    }
 
     /**
      * @brief 设置PID参数
@@ -133,14 +113,6 @@ public:
                  const std::optional<float>& pid_angle_kd);
 
     /**
-     * @brief 设置速度和电流限制
-     * @param speed_limit 速度限制,单位rad/s
-     * @param current_limit 电流限制,单位A
-     * @return 设置成功返回true,失败返回false
-     */
-    bool set_limit(const std::optional<float>& speed_limit, const std::optional<float>& current_limit);
-
-    /**
      * @brief 设置位置零点
      * @param position 位置零点,单位rad
      * @return 设置成功返回true,失败返回false
@@ -153,17 +125,43 @@ public:
      * @return 设置成功返回true,失败返回false
      */
     bool set_uart_baudrate(uint32_t baudrate);
+    bool set_can_baudrate(uint32_t baudrate);
+
+    /**
+     * @brief 错误检测函数,用于检测电机是否有错误,并在有错误时停止电机
+     * @note 此函数需以1kHz调用
+     * @return ErrorCode 错误码
+     */
+    ErrorCode error_detect();
+
+    /**
+     * @brief QD4310控制设置函数
+     * @param ctrl_type 控制类型
+     * @return 设置成功返回true,失败返回false
+     */
+    bool ctrl(CtrlType ctrl_type, float value, float param1 = 0, float param2 = 0, float param3 = 0, float param4 = 0);
+
+    /**
+     * @brief 喂狗函数,用于喂养超时计时器
+     */
+    void feed_timeout() {
+        timeout_time = 0.0f;
+        error_code = static_cast<ErrorCode>(error_code & ~TimeoutError);
+    }
 
 protected:
     friend class ShellPlugs;
 
     static constexpr uint8_t VOLTAGE_ERROR_DEBOUNCE_COUNT = 50; // 1kHz检测，连续异常约50ms后触发
 
+    static constexpr uint32_t DEFAULT_CAN_BAUDRATE = 1'000'000;
+
     // 电机参数
-    uint8_t id{0};                  // 电机ID
-    float zero_pos{0.0f};           // 位置零点, 单位rad
-    float timeout{0.0f};            // 超时时间, 单位s
-    uint32_t uart_baudrate{115200}; // UART波特率
+    uint8_t id{0};                               // 电机ID
+    float zero_pos{0.0f};                        // 位置零点, 单位rad
+    float timeout{0.0f};                         // 超时时间, 单位s
+    uint32_t uart_baudrate{115200};              // UART波特率
+    uint32_t can_baudrate{DEFAULT_CAN_BAUDRATE}; // CAN波特率
 
     float timeout_time{0.0f};        // 超时计时器, 单位s
     uint16_t voltage_error_count{0}; // 连续电压异常次数，正常时清零

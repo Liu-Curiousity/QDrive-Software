@@ -60,6 +60,7 @@ namespace {
         float timeout;
         uint32_t uart_baud_rate;
         uint32_t id;
+        uint32_t can_baud_rate;
     };
 }
 
@@ -108,10 +109,6 @@ void QD4310::anticogging_calibrate() {
         store_record(ANTICOGGING_ADDRESS, anticogging_map, map_len * sizeof(*anticogging_map));
 }
 
-[[nodiscard]] float QD4310::get_angle() const {
-    return wrap(QDriveExt::get_angle() - zero_pos);
-}
-
 bool QD4310::ctrl(CtrlType ctrl_type, float value, float param1, float param2, float param3, float param4) {
     if (!is_started()) return false;
     if (error_code != NoError) return false;
@@ -148,12 +145,6 @@ bool QD4310::set_PID(const std::optional<float>& pid_speed_kp,
     return true;
 }
 
-bool QD4310::set_limit(const std::optional<float>& speed_limit, const std::optional<float>& current_limit) {
-    if (speed_limit) max_speed = speed_limit.value();
-    if (current_limit) max_current = current_limit.value();
-    return true;
-}
-
 bool QD4310::set_zero_position(const std::optional<float> position) {
     if (is_started()) return false; // 如果电机已经启动,则不能设置零点
     zero_pos = wrap(zero_pos + position.value_or(get_angle()), 0, 2 * numbers::pi_v<float>);
@@ -162,7 +153,7 @@ bool QD4310::set_zero_position(const std::optional<float> position) {
 
 bool QD4310::set_uart_baudrate(const uint32_t baudrate) {
     if (baudrate < 50'000 || baudrate > 10'000'000) return false; // 波特率必须在50'000-10'000'000之间
-    uart_baudrate = baudrate;
+    if (baudrate == uart_baudrate) return true;
     HAL_UART_DeInit(&huart3);
     huart3.Init.BaudRate = baudrate;
     if (HAL_UART_Init(&huart3) != HAL_OK) {
@@ -170,6 +161,16 @@ bool QD4310::set_uart_baudrate(const uint32_t baudrate) {
     }
     // 软件触发进HAL_UART_ErrorCallback,以重新开启接受
     HAL_UART_ErrorCallback(&huart3);
+    uart_baudrate = baudrate;
+    return true;
+}
+
+bool CAN_SetBaudRate(uint32_t baudrate);
+
+bool QD4310::set_can_baudrate(const uint32_t baudrate) {
+    if (baudrate == can_baudrate) return true;
+    if (!CAN_SetBaudRate(baudrate)) return false;
+    can_baudrate = baudrate;
     return true;
 }
 
@@ -219,17 +220,19 @@ auto QD4310::error_detect() -> ErrorCode {
 void QD4310::restore_parameters() {
     set_PID(FOC_SPEED_KP, FOC_SPEED_KI, FOC_SPEED_KD,
             FOC_ANGLE_KP, FOC_ANGLE_KI, FOC_ANGLE_KD);
-    set_limit(FOC_MAX_SPEED, FOC_MAX_CURRENT);
+    set_speed_limit(FOC_MAX_SPEED);
+    set_current_limit(FOC_MAX_CURRENT);
     set_id(0);
     set_timeout(0);
     set_uart_baudrate(115200);
+    set_can_baudrate(DEFAULT_CAN_BAUDRATE);
 }
 
 bool QD4310::store_parameters() {
     const Parameters parameters{
         pid_speed.kp, pid_speed.ki, pid_speed.kd,
         pid_angle.kp, pid_angle.ki, pid_angle.kd,
-        max_speed, max_current, timeout, uart_baudrate, id
+        max_speed, max_current, timeout, uart_baudrate, id, can_baudrate
     };
     return store_record(PARAMETERS_ADDRESS, &parameters, sizeof(parameters));
 }
@@ -247,13 +250,17 @@ void QD4310::load_storage() {
     }
 
     Parameters parameters{};
-    if (load_record(PARAMETERS_ADDRESS, &parameters, sizeof(parameters))) {
+    parameters.can_baud_rate = DEFAULT_CAN_BAUDRATE;
+    if (load_record(PARAMETERS_ADDRESS, &parameters, sizeof(parameters)) ||
+        load_record(PARAMETERS_ADDRESS, &parameters, offsetof(Parameters, can_baud_rate))) {
         set_PID(parameters.speed_kp, parameters.speed_ki, parameters.speed_kd,
                 parameters.angle_kp, parameters.angle_ki, parameters.angle_kd);
-        set_limit(parameters.max_speed, parameters.max_current);
+        set_speed_limit(parameters.max_speed);
+        set_current_limit(parameters.max_current);
         set_id(parameters.id);
         set_timeout(parameters.timeout);
         set_uart_baudrate(parameters.uart_baud_rate);
+        set_can_baudrate(parameters.can_baud_rate);
     }
 
     load_record(ZERO_POSITION_ADDRESS, &zero_pos, sizeof(zero_pos));

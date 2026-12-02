@@ -68,6 +68,22 @@ extern void version_detect();
 /**====================================User Code Begin====================================**/
 #include <cstdint>
 #include "FreeRTOS.h"
+
+class irqMutex {
+public:
+    irqMutex() {
+        PRIMASK = __get_PRIMASK();
+        __disable_irq();
+    }
+
+    ~irqMutex() {
+        __set_PRIMASK(PRIMASK);
+    }
+
+private:
+    uint32_t PRIMASK;
+};
+
 /**=====================================User Code End=====================================**/
 inline void* operator new(const std::size_t size) {
     return pvPortMalloc(size);

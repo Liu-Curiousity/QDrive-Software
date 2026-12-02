@@ -18,7 +18,6 @@
  */
 
 #include "task_public.h"
-#include "FreeRTOS.h"
 #include "QDrive.h"
 #include "QDrive_cfg.h"
 #include "tim.h"
@@ -31,7 +30,6 @@
 #include "CurrentSensor_Embed.h"
 #include "filters.h"
 #include "QD4310.h"
-#include "task.h"
 
 static BLDC_Driver_DRV8300 bldc_driver(&htim1, 2125);
 static Encoder_MT6826S bldc_encoder(SPI1_CSn_GPIO_Port, SPI1_CSn_Pin, &hspi1);

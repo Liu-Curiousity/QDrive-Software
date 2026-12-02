@@ -22,10 +22,6 @@
 #include "adc.h"
 #include "main.h"
 
-void qdrive_delay_ms(const uint32_t ms) {
-    delay_ms(ms);
-}
-
 void version_detect() {
     if (HAL_GPIO_ReadPin(VersionDetect_D_GPIO_Port, VersionDetect_D_Pin) == GPIO_PIN_SET) {
         FOC_HARDWARE_VERSION = FOC_HARDWARE_VERSIONS[1];
