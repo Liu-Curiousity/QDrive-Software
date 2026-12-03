@@ -290,26 +290,6 @@ private:
         return nullptr;
     }
 
-    static bool set_pid_gain(float gain, unsigned index) {
-        const std::optional<float> value{gain}, empty;
-        return qd4310.set_PID(index == 0 ? value : empty, index == 1 ? value : empty,
-                              index == 2 ? value : empty, index == 3 ? value : empty,
-                              index == 4 ? value : empty, index == 5 ? value : empty);
-    }
-
-    template <auto Loop, auto Gain>
-    static bool set_pid_gain(float value) {
-        constexpr unsigned index = (Loop == &QD4310::pid_speed ? 0 : 3) +
-                                   (Gain == &PID::kp ? 0 : Gain == &PID::ki ? 1 : 2);
-        return set_pid_gain(value, index);
-    }
-
-    template <auto Setter>
-    static bool set_limit(float value) {
-        (qd4310.*Setter)(value);
-        return true;
-    }
-
     static bool set_uart_baudrate(float value) {
         if (!qd4310.set_uart_baudrate(static_cast<uint32_t>(value))) {
             print_line("Invalid UART baud rate: %d, must be between 50'000 and 10'000'000",
@@ -322,15 +302,17 @@ private:
 
     static bool set_can_baudrate(float value) {
         if (value >= 1 && value <= 1'000'000 &&
-            qd4310.set_can_baudrate(static_cast<uint32_t>(value)))
+            qd4310.set_can_baudrate(value))
             return true;
         print_line("Unsupported CAN baud rate");
         return false;
     }
 
     static bool set_id(float value) {
-        if (qd4310.set_id(static_cast<uint8_t>(value))) return true;
-        print_line("Invalid ID: %d, must be between 0 and 255", static_cast<int>(value));
+        if (value >= 0 && value <= 255)
+            qd4310.set_id(value);
+        else
+            print_line("Invalid ID: %d, must be between 0 and 255", static_cast<int>(value));
         return false;
     }
 
@@ -347,57 +329,57 @@ private:
         {
             "pid.speed.kp",
             "Speed PID proportional gain", "",
-            [] { print("%.3g", qd4310.pid_speed.kp); },
-            set_pid_gain<&QD4310::pid_speed, &PID::kp>,
+            [] { print("%.3g", qd4310.get_speed_kd()); },
+            [](float value) { qd4310.set_speed_kp(value); return true; },
             false
         },
         {
             "pid.speed.ki",
             "Speed PID integral gain", "",
-            [] { print("%.3g", qd4310.pid_speed.ki); },
-            set_pid_gain<&QD4310::pid_speed, &PID::ki>,
+            [] { print("%.3g", qd4310.get_speed_ki()); },
+            [](float value) { qd4310.set_speed_ki(value); return true; },
             false
         },
         {
             "pid.speed.kd",
             "Speed PID derivative gain", "",
-            [] { print("%.3g", qd4310.pid_speed.kd); },
-            set_pid_gain<&QD4310::pid_speed, &PID::kd>,
+            [] { print("%.3g", qd4310.get_speed_kd()); },
+            [](float value) { qd4310.set_speed_kd(value); return true; },
             false
         },
         {
             "pid.angle.kp",
             "Angle PID proportional gain", "",
-            [] { print("%.3g", qd4310.pid_angle.kp); },
-            set_pid_gain<&QD4310::pid_angle, &PID::kp>,
+            [] { print("%.3g", qd4310.get_angle_kp()); },
+            [](float value) { qd4310.set_angle_kp(value); return true; },
             false
         },
         {
             "pid.angle.ki",
             "Angle PID integral gain", "",
-            [] { print("%.3g", qd4310.pid_angle.ki); },
-            set_pid_gain<&QD4310::pid_angle, &PID::ki>,
+            [] { print("%.3g", qd4310.get_angle_ki()); },
+            [](float value) { qd4310.set_angle_ki(value); return true; },
             false
         },
         {
             "pid.angle.kd",
             "Angle PID derivative gain", "",
-            [] { print("%.3g", qd4310.pid_angle.kd); },
-            set_pid_gain<&QD4310::pid_angle, &PID::kd>,
+            [] { print("%.3g", qd4310.get_angle_kd()); },
+            [](float value) { qd4310.set_angle_kd(value); return true; },
             false
         },
         {
             "limit.speed",
             "Speed limit in rad/s", "rad/s",
-            [] { print("%.3g", qd4310.max_speed); },
-            set_limit<&QD4310::set_speed_limit>,
+            [] { print("%.3g", qd4310.get_speed_limit()); },
+            [](float value) { qd4310.set_speed_limit(value); return true; },
             false
         },
         {
             "limit.current",
             "Current limit in A", "A",
-            [] { print("%.3g", qd4310.max_current); },
-            set_limit<&QD4310::set_current_limit>,
+            [] { print("%.3g", qd4310.get_current_limit()); },
+            [](float value) { qd4310.set_current_limit(value); return true; },
             false
         },
         {

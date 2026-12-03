@@ -239,7 +239,7 @@ void StartCommunicateTask(void *argument) {
         if (rx_command.plug == RxPack::PlugType::CAN) {
             can_transmit(sizeof(tx_pack.raw), tx_pack.raw);
         } else if (rx_command.plug == RxPack::PlugType::UART) {
-            HAL_UART_Transmit_DMA(&huart3, tx_pack.raw, sizeof(tx_pack.raw));
+            HAL_UART_Transmit_DMA(&huart3, reinterpret_cast<uint8_t *>(&tx_pack), sizeof(tx_pack));
         } else if (rx_command.plug == RxPack::PlugType::PWM) {} else {}
 
         // 发送完毕后如果是重启指令则重启设备

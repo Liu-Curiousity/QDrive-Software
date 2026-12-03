@@ -75,56 +75,30 @@ public:
     [[nodiscard]] auto get_angle() const { return wrap(QDriveExt::get_angle() - zero_pos); };
     [[nodiscard]] auto get_id() const { return id; }
     [[nodiscard]] auto get_timeout() const { return timeout; }
+    [[nodiscard]] auto get_speed_kp() const { return pid_speed.kp; }
+    [[nodiscard]] auto get_speed_ki() const { return pid_speed.ki; }
+    [[nodiscard]] auto get_speed_kd() const { return pid_speed.kd; }
+    [[nodiscard]] auto get_angle_kp() const { return pid_angle.kp; }
+    [[nodiscard]] auto get_angle_ki() const { return pid_angle.ki; }
+    [[nodiscard]] auto get_angle_kd() const { return pid_angle.kd; }
+    [[nodiscard]] auto get_speed_limit() const { return max_speed; }
+    [[nodiscard]] auto get_current_limit() const { return max_current; }
     [[nodiscard]] auto get_uart_baudrate() const { return uart_baudrate; }
     [[nodiscard]] auto get_can_baudrate() const { return can_baudrate; }
 
-    void set_speed_limit(const float speed_limit) { max_speed = speed_limit; }
-    void set_current_limit(const float current_limit) { max_current = current_limit; }
-
-    /**
-     * @brief 设置电机ID
-     * @param new_id 电机ID,范围0-255
-     * @return 设置成功返回true,失败返回false
-    */
-    bool set_id(uint8_t new_id);
-
-    /**
-     * @brief 设置电机timeout,0表示不超时
-     * @param new_timeout 电机超时时间,单位s,范围[0,+inf)
-     * @return 设置成功返回true,失败返回false
-    */
-    bool set_timeout(float new_timeout);
-
-    /**
-     * @brief 设置PID参数
-     * @param pid_speed_kp 速度环比例系数
-     * @param pid_speed_ki 速度环积分系数
-     * @param pid_speed_kd 速度环微分系数
-     * @param pid_angle_kp 角度环比例系数
-     * @param pid_angle_ki 角度环积分系数
-     * @param pid_angle_kd 角度环微分系数
-     * @return 设置成功返回true,失败返回false
-     */
-    bool set_PID(const std::optional<float>& pid_speed_kp,
-                 const std::optional<float>& pid_speed_ki,
-                 const std::optional<float>& pid_speed_kd,
-                 const std::optional<float>& pid_angle_kp,
-                 const std::optional<float>& pid_angle_ki,
-                 const std::optional<float>& pid_angle_kd);
-
-    /**
-     * @brief 设置位置零点
-     * @return 设置成功返回true,失败返回false
-     */
     bool set_zero_position();
-
-    /**
-     * @brief 设置UART波特率
-     * @param baudrate 波特率,单位bps
-     * @return 设置成功返回true,失败返回false
-     */
+    bool set_timeout(float new_timeout);
     bool set_uart_baudrate(uint32_t baudrate);
     bool set_can_baudrate(uint32_t baudrate);
+    void set_id(const uint8_t new_id) { id = new_id; }
+    void set_speed_kp(const float value) { pid_speed.kp = value; }
+    void set_speed_ki(const float value) { pid_speed.ki = value; }
+    void set_speed_kd(const float value) { pid_speed.kd = value; }
+    void set_angle_kp(const float value) { pid_angle.kp = value; }
+    void set_angle_ki(const float value) { pid_angle.ki = value; }
+    void set_angle_kd(const float value) { pid_angle.kd = value; }
+    void set_speed_limit(const float speed_limit) { max_speed = speed_limit; }
+    void set_current_limit(const float current_limit) { max_current = current_limit; }
 
     /**
      * @brief 错误检测函数,用于检测电机是否有错误,并在有错误时停止电机
@@ -148,9 +122,10 @@ public:
         error_code = static_cast<ErrorCode>(error_code & ~TimeoutError);
     }
 
-protected:
-    friend class ShellPlugs;
+    void restore_parameters();
+    bool store_parameters();
 
+protected:
     static constexpr uint8_t VOLTAGE_ERROR_DEBOUNCE_COUNT = 50; // 1kHz检测，连续异常约50ms后触发
 
     static constexpr uint32_t DEFAULT_CAN_BAUDRATE = 1'000'000;
@@ -167,8 +142,6 @@ protected:
     Storage& storage;                // 存储器
 
 private:
-    void restore_parameters();
-    bool store_parameters();
     void load_storage();
     bool load_record(uint32_t address, void *data, uint32_t size);
     bool store_record(uint32_t address, const void *data, uint32_t size);

@@ -119,38 +119,32 @@ bool QD4310::ctrl(CtrlType ctrl_type, float value, float param1, float param2, f
     return true;
 }
 
-bool QD4310::set_id(const uint8_t new_id) {
-    id = new_id;
-    return true;
-}
-
+/**
+ * @brief 设置电机timeout,0表示不超时
+ * @param new_timeout 电机超时时间,单位s,范围[0,+inf)
+ * @return 设置成功返回true,失败返回false
+*/
 bool QD4310::set_timeout(const float new_timeout) {
     if (new_timeout < 0) return false; // timeout必须大于0
     timeout = new_timeout;
     return true;
 }
 
-bool QD4310::set_PID(const std::optional<float>& pid_speed_kp,
-                     const std::optional<float>& pid_speed_ki,
-                     const std::optional<float>& pid_speed_kd,
-                     const std::optional<float>& pid_angle_kp,
-                     const std::optional<float>& pid_angle_ki,
-                     const std::optional<float>& pid_angle_kd) {
-    if (pid_speed_kp) pid_speed.kp = pid_speed_kp.value();
-    if (pid_speed_ki) pid_speed.ki = pid_speed_ki.value();
-    if (pid_speed_kd) pid_speed.kd = pid_speed_kd.value();
-    if (pid_angle_kp) pid_angle.kp = pid_angle_kp.value();
-    if (pid_angle_ki) pid_angle.ki = pid_angle_ki.value();
-    if (pid_angle_kd) pid_angle.kd = pid_angle_kd.value();
-    return true;
-}
-
+/**
+ * @brief 设置位置零点
+ * @return 设置成功返回true,失败返回false
+ */
 bool QD4310::set_zero_position() {
     if (is_started()) return false; // 如果电机已经启动,则不能设置零点
     zero_pos = wrap(zero_pos + get_angle());
     return store_record(ZERO_POSITION_ADDRESS, &zero_pos, sizeof(zero_pos));
 }
 
+/**
+ * @brief 设置UART波特率
+ * @param baudrate 波特率,单位bps
+ * @return 设置成功返回true,失败返回false
+ */
 bool QD4310::set_uart_baudrate(const uint32_t baudrate) {
     if (baudrate < 50'000 || baudrate > 10'000'000) return false; // 波特率必须在50'000-10'000'000之间
     if (baudrate == uart_baudrate) return true;
@@ -218,8 +212,12 @@ auto QD4310::error_detect() -> ErrorCode {
 }
 
 void QD4310::restore_parameters() {
-    set_PID(FOC_SPEED_KP, FOC_SPEED_KI, FOC_SPEED_KD,
-            FOC_ANGLE_KP, FOC_ANGLE_KI, FOC_ANGLE_KD);
+    set_speed_kp(FOC_SPEED_KP);
+    set_speed_ki(FOC_SPEED_KP);
+    set_speed_kd(FOC_SPEED_KP);
+    set_angle_kp(FOC_ANGLE_KP);
+    set_angle_ki(FOC_ANGLE_KI);
+    set_angle_kd(FOC_ANGLE_KD);
     set_speed_limit(FOC_MAX_SPEED);
     set_current_limit(FOC_MAX_CURRENT);
     set_id(0);
@@ -253,8 +251,12 @@ void QD4310::load_storage() {
     parameters.can_baud_rate = DEFAULT_CAN_BAUDRATE;
     if (load_record(PARAMETERS_ADDRESS, &parameters, sizeof(parameters)) ||
         load_record(PARAMETERS_ADDRESS, &parameters, offsetof(Parameters, can_baud_rate))) {
-        set_PID(parameters.speed_kp, parameters.speed_ki, parameters.speed_kd,
-                parameters.angle_kp, parameters.angle_ki, parameters.angle_kd);
+        set_speed_kp(parameters.speed_kp);
+        set_speed_ki(parameters.speed_ki);
+        set_speed_kd(parameters.speed_kd);
+        set_angle_kp(parameters.angle_kp);
+        set_angle_ki(parameters.angle_ki);
+        set_angle_kd(parameters.angle_kd);
         set_speed_limit(parameters.max_speed);
         set_current_limit(parameters.max_current);
         set_id(parameters.id);
