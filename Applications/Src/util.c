@@ -30,3 +30,38 @@ uint8_t CRC8(const uint8_t *data, uint32_t len, uint8_t polynomial, uint8_t init
     } while (--len);
     return output_invert ? ReverseBits(crc ^ xor_out) : (crc ^ xor_out);
 }
+
+float atof_lite(const char *s) {
+    if (!s) return 0.0f;
+
+    // 可选符号
+    const bool negative = *s == '-';
+    if (negative || *s == '+') ++s;
+
+    // 解析整数部分
+    float int_part = 0.0f;
+    bool has_digit = false;
+    while (*s >= '0' && *s <= '9') {
+        has_digit = true;
+        int_part = int_part * 10.0f + (float)(*s - '0');
+        ++s;
+    }
+
+    // 解析小数部分
+    float frac_part = 0.0f;
+    float scale = 1.0f;
+    if (*s == '.') {
+        ++s;
+        while (*s >= '0' && *s <= '9') {
+            has_digit = true;
+            frac_part = frac_part * 10.0f + (float)(*s - '0');
+            scale *= 10.0f;
+            ++s;
+        }
+    }
+
+    if (!has_digit) return 0.0f;
+
+    const float result = int_part + (frac_part / scale);
+    return negative ? -result : result;
+}

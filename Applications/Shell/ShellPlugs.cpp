@@ -23,551 +23,412 @@
  * @copyright   (c) 2026 QDrive
  */
 
-#include <algorithm>
+#include <cstring>
 
+#include "util.h"
 #include "shell_cpp.h"
-#include "usbd_cdc_if.h"
 #include "retarget/retarget.h"
 #include "QD4310.h"
 #include "QDrive_cfg.h"
 
 extern QD4310 qd4310;
-extern Shell shell;
 
-#define PROMPT_DISABLE_FIRST "QDrive is running, please disable it first"
-#define PROMPT_ENABLE_FIRST "QDrive is not running, please enable it first"
-#define PROMPT_UNKNOW_TARGET(cmd, key) "Unknown "#cmd" target: %s", key
-#define PROMPT_MISSING_VALUE_FOR(cmd, key) ("Missing value for "#cmd" [%s]", key)
+#define print_line(format, ...) print(format "\r\n" __VA_OPT__(,) __VA_ARGS__)
 
-class ShellPlugs : public QD4310 {
+class ShellPlugs {
+    using CtrlType = QD4310::CtrlType;
+    using CalibrationStatus = QD4310::CalibrationStatus;
+    static constexpr unsigned max_control_arguments = 5;
+
 public:
     static void print_version() {
-        print_len("Hardware version %s", FOC_HARDWARE_VERSION);
-        print_len("Software version %s", FOC_SOFTWARE_VERSION);
+        print_line("Hardware version %s", FOC_HARDWARE_VERSION);
+        print_line("Software version %s", FOC_SOFTWARE_VERSION);
     }
 
-    static void foc_info() {
-        print_len("Hardware Info:");
-        print_len("  Pole pairs       : %d ", FOC_POLE_PAIRS);
-        print_len("  KV rating        : %.1f rpm/V", FOC_KV);
-        print_len("  Nominal voltage  : %d V", FOC_NOMINAL_VOLTAGE);
-        print_len("  Phase inductance : %.3f mH", FOC_PHASE_INDUCTANCE);
-        print_len("  Phase resistance : %.3f Ω", FOC_PHASE_RESISTANCE);
-        print_len("  Torque constant  : %.3f Nm/A", FOC_TORQUE_CONSTANT);
-        print_len("  Max current      : %.3f A", FOC_MAX_CURRENT);
+    static void print_hardware_info() {
+        print_line("Hardware Info:");
+        print_line("  Pole pairs       : %d ", FOC_POLE_PAIRS);
+        print_line("  KV rating        : %.1f rpm/V", FOC_KV);
+        print_line("  Nominal voltage  : %d V", FOC_NOMINAL_VOLTAGE);
+        print_line("  Phase inductance : %.3f mH", FOC_PHASE_INDUCTANCE);
+        print_line("  Phase resistance : %.3f Ω", FOC_PHASE_RESISTANCE);
+        print_line("  Torque constant  : %.3f Nm/A", FOC_TORQUE_CONSTANT);
+        print_line("  Max current      : %.3f A", FOC_MAX_CURRENT);
     }
 
-    static void foc_status() {
-        print_len("Motor Status:");
-        print_len("  ID           : %03d", qd4310.get_id());
-        print_len("  Status       : %s", qd4310.is_started() ? "enabled" : "disabled");
-        const char *ctrl_name = "Unknown";
-        for (const auto& item : CtrlItems) {
-            if (item.type == qd4310.get_ctrl_type()) {
-                ctrl_name = item.name;
+    static void print_motor_status() {
+        print_line("Motor Status:");
+        print_line("  ID           : %03d", qd4310.get_id());
+        print_line("  Status       : %s", qd4310.is_started() ? "enabled" : "disabled");
+        const char *mode_name = "Unknown";
+        for (const auto& mode : control_modes) {
+            if (mode.type == qd4310.get_ctrl_type()) {
+                mode_name = mode.name;
                 break;
             }
         }
-        print_len("  CtrlMode     : %s ctrl", ctrl_name);
-        print_len("  Current      : %.3f A", qd4310.get_current());
-        print_len("  Speed        : %.3f rad/s", qd4310.get_speed());
-        print_len("  Angle        : %.3f rad", qd4310.get_angle());
-        print_len("  Voltage      : %.3f V", qd4310.get_voltage());
+        print_line("  CtrlMode     : %s ctrl", mode_name);
+        print_line("  Current      : %.3f A", qd4310.get_current());
+        print_line("  Speed        : %.3f rad/s", qd4310.get_speed());
+        print_line("  Angle        : %.3f rad", qd4310.get_angle());
+        print_line("  Voltage      : %.3f V", qd4310.get_voltage());
     }
 
-    static void foc_config_help() {
-        print_len("Usage: config [--list | CONFIG_PARAM VALUE | key=value | zero_pos]");
-        print_len("");
-        print_len("Examples:");
-        print_len("  config %s 0.1", ConfigItems[0].name);
-        print_len("  config %s=0.1", ConfigItems[1].name);
-        print_len("  config zero_pos");
-        print_len("  config --help");
-        print_len("  config --list");
-        print_len("");
-        print_len("Configuration Parameters:");
-        for (const auto& item : ConfigItems) {
-            print_len("  %-18s : %s", item.name, item.description);
-        }
-        print_len("  %-18s : Set the current position as zero and store it", "zero_pos");
-    }
-
-    static void foc_config_list() {
-        print_len("QDrive Configuration:");
-        for (const auto& item : ConfigItems) {
-            if (item.print_value) {
-                print("%s = ", item.name);
-                item.print_value(item);
-                print_len(" %s", item.unit ? item.unit : "");
-            }
-        }
-    }
-
-    static void foc_config(const int argc, char *argv[]) {
-        if (argc < 2 || strcmp(argv[1], "--help") == 0) {
-            foc_config_help();
+    static void configure(const int argc, char *argv[]) {
+        if (wants_help(argc, argv)) {
+            print_config_help();
             return;
         }
 
         if (strcmp(argv[1], "--list") == 0) {
-            foc_config_list();
+            print_config_list();
             return;
         }
 
-        char *key = argv[1];
-        const char *value = parse_key_value_arg(key);
-        if (!value && argc >= 3) {
-            value = argv[2];
-        }
+        const char *key = argv[1];
+        const char *argument = argc >= 3 ? argv[2] : nullptr;
 
-        const auto *config_item = Item::find_item(ConfigItems, key);
-        if (!config_item || !config_item->set_value) {
-            print_len(PROMPT_UNKNOW_TARGET(config, key));
+        const auto *parameter = find_by_name(config_parameters, key);
+        if (!parameter) {
+            print_line("Unknown %s target: %s", "config", key);
             return;
         }
-        if (!value && Item::find_item(ConfigItems, "zero_pos") != config_item) {
-            print_len(PROMPT_MISSING_VALUE_FOR(config, key));
+        if (!argument && !parameter->value_optional) {
+            print_line("Missing value for config [%s]", key);
             return;
         }
-        const float valf = value ? atof_lite(value) : NAN;
-        if (!config_item->set_value(valf)) {
-            print_len("Config [%s] failed", key);
+        const float parsed_value = argument ? atof_lite(argument) : NAN;
+        if (!parameter->set_value(parsed_value)) {
+            print_line("Config [%s] failed", key);
             return;
         }
         print("Config [%s]", key);
-        if (!std::isnan(valf)) {
+        if (!std::isnan(parsed_value)) {
             print(" = ");
-            config_item->print_value(*config_item);
+            if (parameter->print_value)
+                parameter->print_value();
+            else
+                print("%.3g", parsed_value);
         }
-        print_len("");
+        print_line("");
     }
 
-    static void foc_ctrl_help() {
-        print_len("Usage: ctrl MODE VALUE [PARAM ...] | MODE=VALUE [PARAM ...]");
-        print_len("");
-        print_len("Examples:");
-        print_len("  ctrl %s 100", CtrlItems[1].name);
-        print_len("  ctrl %s=100", CtrlItems[1].name);
-        print_len("  ctrl speed 100 50");
-        print_len("  ctrl angle 1.57 10 20");
-        print_len("  ctrl mit 1.57 0 1 0.1 0");
-        print_len("  ctrl --help");
-        print_len("");
-        print_len("Control Parameters:");
-        for (const auto& item : CtrlItems) {
-            print_len("  %-14s : %s", item.name, item.description);
-            print_len("    %s", item.parameters);
-        }
-    }
-
-    static void foc_ctrl(const int argc, char *argv[]) {
-        if (argc < 2 || strcmp(argv[1], "--help") == 0) {
-            foc_ctrl_help();
+    static void control(const int argc, char *argv[]) {
+        if (wants_help(argc, argv)) {
+            print_control_help();
             return;
         }
 
         if (!qd4310.is_started()) {
-            print_len(PROMPT_ENABLE_FIRST);
+            print_line("QDrive is not running, please enable it first");
             return;
         }
 
-        char *key = argv[1];
-        const char *value = parse_key_value_arg(key);
-
-        const auto *ctrl_item = Item::find_item(CtrlItems, key);
-        if (!ctrl_item) {
-            print_len(PROMPT_UNKNOW_TARGET(ctrl, key));
+        const char *key = argv[1];
+        const auto *mode = find_by_name(control_modes, key);
+        if (!mode) {
+            print_line("Unknown %s target: %s", "ctrl", key);
             return;
         }
-        const int value_count = argc - 2 + (value ? 1 : 0);
-        if (value_count < ctrl_item->min_args || value_count > ctrl_item->max_args || (value && !*value)) {
-            print_len("Invalid arguments for ctrl [%s]", key);
-            print_len("Usage: ctrl %s %s", key, ctrl_item->parameters);
+        const int argument_count = argc - 2;
+        if (argument_count < mode->min_arguments || argument_count > mode->max_arguments) {
+            print_line("Invalid arguments for ctrl [%s]\r\nUsage: ctrl %s %s", key, key, mode->argument_usage);
             return;
         }
-        float values[5] = {};
-        int count = 0;
-        if (value) values[count++] = atof_lite(value);
-        for (int i = 2; i < argc; ++i) {
-            values[count++] = atof_lite(argv[i]);
+        float values[max_control_arguments] = {};
+        for (int i = 0; i < argument_count; ++i) {
+            values[i] = atof_lite(argv[i + 2]);
         }
-        if (!qd4310.ctrl(ctrl_item->type, values[0], values[1], values[2], values[3], values[4])) {
-            print_len("Ctrl [%s] failed", key);
+        if (!qd4310.ctrl(mode->type, values[0], values[1], values[2], values[3], values[4])) {
+            print_line("Ctrl [%s] failed", key);
             return;
         }
         print("Setting [%s] =", key);
-        for (int i = 0; i < count; ++i) {
+        for (int i = 0; i < argument_count; ++i) {
             print(" %.3g", values[i]);
         }
-        print_len("");
+        print_line("");
     }
 
-    static void foc_enable() {
+    static void enable() {
         if (qd4310.start()) {
-            print_len("QDrive enabled");
-        } else if (qd4310.error_code & CalibrationError) {
-            print_len("Enable failed, please calibrate first");
-        } else if (qd4310.error_code & VoltageError) {
-            print_len("Enable failed, voltage error");
-        } else {
-            print_len("Enable failed, unknown error");
+            print_line("QDrive enabled");
+            return;
         }
+        const auto error = qd4310.error_code;
+        print_line("Enable failed, %s", error & QD4310::CalibrationError ? "please calibrate first" :
+                   error & QD4310::VoltageError ? "voltage error" : "unknown error");
     }
 
-    static void foc_disable() {
+    static void disable() {
         qd4310.stop();
-        print_len("QDrive disabled");
+        print_line("QDrive disabled");
     }
 
-    static void foc_calibrate() {
-        if (qd4310.is_started()) {
-            print_len(PROMPT_DISABLE_FIRST);
+    static void calibrate() {
+        if (!require_disabled()) return;
+        if (qd4310.is_calibrated() &&
+            !confirm("QDrive already calibrated,do you want to re-calibrate? (y/n)", "Calibration cancelled"))
             return;
-        }
-        if (qd4310.is_calibrated()) {
-            print_len("QDrive already calibrated,do you want to re-calibrate? (y/n)");
-            char response;
-            while (!shellRead(&response, 1)) {
-                delay(1);
-            }
-            if (response != 'y' && response != 'Y') {
-                print_len("Calibration cancelled");
-                return;
-            }
-        }
-        print_len("Calibration started, please wait...");
-        if (const auto status = qd4310.calibrate(); status == CalibrationStatus::Success)
-            print_len("Calibration completed");
-        else {
-            print("Calibration failed: ");
-            if (status == CalibrationStatus::EnvironmentError)
-                print_len("environment error");
-            else if (status == CalibrationStatus::VoltageError)
-                print_len("voltage error");
-            else if (status == CalibrationStatus::Busy)
-                print_len("busy");
-            else if (status == CalibrationStatus::CurrentSensorError)
-                print_len("current sensor error");
-            else if (status == CalibrationStatus::DriverError)
-                print_len("driver error");
-            else if (status == CalibrationStatus::EncoderError)
-                print_len("encoder error");
-            else
-                print_len("unknown error");
-        }
-    }
-
-    static void foc_restore() {
-        if (qd4310.is_started()) {
-            print_len(PROMPT_DISABLE_FIRST);
-            return;
-        }
-        print_len("Are you sure you want to restore factory settings? (y/n)");
-        char response;
-        while (!shellRead(&response, 1)) {
-            delay(1);
-        }
-        if (response != 'y' && response != 'Y') {
-            print_len("Factory restore cancelled");
-            return;
-        }
-        qd4310.restore_parameters();
-        print_len("Factory settings applied. Run store to save them.");
-        foc_config_list();
-    }
-
-    static void foc_store() {
-        if (qd4310.is_started()) {
-            print_len(PROMPT_DISABLE_FIRST);
-            return;
-        }
-        foc_config_list();
-        print_len("Are you sure you want to store configurations? (y/n)");
-        char response;
-        while (!shellRead(&response, 1)) {
-            delay(1);
-        }
-        if (response != 'y' && response != 'Y') {
-            print_len("Store operation cancelled");
-            return;
-        }
-        if (qd4310.store_parameters())
-            print_len("Store operation completed");
+        print_line("Calibration started, please wait...");
+        const auto status = qd4310.calibrate();
+        if (status == CalibrationStatus::Success)
+            print_line("Calibration completed");
         else
-            print_len("Store operation failed");
+            print_line("Calibration failed: %s", calibration_error_message(status));
     }
 
-    static void shell_reboot() {
+    static void restore() {
+        if (!require_disabled()) return;
+        if (!confirm("Are you sure you want to restore factory settings? (y/n)", "Factory restore cancelled"))
+            return;
+        qd4310.restore_parameters();
+        print_line("Factory settings applied. Run store to save them.");
+        print_config_list();
+    }
+
+    static void store() {
+        if (!require_disabled()) return;
+        print_config_list();
+        if (!confirm("Are you sure you want to store configurations? (y/n)", "Store operation cancelled"))
+            return;
+        if (qd4310.store_parameters())
+            print_line("Store operation completed");
+        else
+            print_line("Store operation failed");
+    }
+
+    static void reboot() {
         NVIC_SystemReset();
     }
 
-    static void shell_silent() {
-        shell.write = silent; // 禁止输出
+private:
+    static bool wants_help(int argc, char *argv[]) {
+        return argc < 2 || strcmp(argv[1], "--help") == 0;
     }
 
-private:
-    static float atof_lite(const char *s) {
-        if (!s) return 0.0f;
-
-        // 可选符号
-        int sign = 1;
-        if (*s == '+') {
-            ++s;
-        } else if (*s == '-') {
-            sign = -1;
-            ++s;
+    static void print_config_help() {
+        print_line("Usage: config [--list | CONFIG_PARAM VALUE | zero_pos]\r\n\r\n"
+                   "Examples:\r\n"
+                   "  config %s 0.1\r\n"
+                   "  config zero_pos\r\n"
+                   "  config --help\r\n"
+                   "  config --list\r\n\r\n"
+                   "Configuration Parameters:",
+                   config_parameters[0].name);
+        for (const auto& parameter : config_parameters) {
+            print_line("  %-18s : %s", parameter.name, parameter.description);
         }
+    }
 
-        // 解析整数部分
-        float int_part = 0.0f;
-        bool has_digit = false;
-        while (*s >= '0' && *s <= '9') {
-            has_digit = true;
-            int_part = int_part * 10.0f + static_cast<float>(*s - '0');
-            ++s;
-        }
-
-        // 解析小数部分
-        float frac_part = 0.0f;
-        float scale = 1.0f;
-        if (*s == '.') {
-            ++s;
-            while (*s >= '0' && *s <= '9') {
-                has_digit = true;
-                frac_part = frac_part * 10.0f + static_cast<float>(*s - '0');
-                scale *= 10.0f;
-                ++s;
+    static void print_config_list() {
+        print_line("QDrive Configuration:");
+        for (const auto& parameter : config_parameters) {
+            if (parameter.print_value) {
+                print("%s = ", parameter.name);
+                parameter.print_value();
+                print_line(" %s", parameter.unit);
             }
         }
-
-        if (!has_digit) return 0.0f;
-
-        const float result = int_part + (frac_part / scale);
-        return (sign < 0) ? -result : result;
     }
 
-    static void print_len(const char *format, ...) {
-        if (shell.write != silent) {
-            va_list args;
-            va_start(args, format);
-            vprintf(format, args);
-            va_end(args);
-            printf("\r\n");
+    static void print_control_help() {
+        print_line("Usage: ctrl MODE VALUE [PARAM ...]\r\n\r\n"
+            "Examples:\r\n"
+            "  ctrl speed 100 50\r\n"
+            "  ctrl angle 1.57 10 20\r\n"
+            "  ctrl mit 1.57 0 1 0.1 0\r\n"
+            "  ctrl --help\r\n\r\n"
+            "Control Parameters:");
+        for (const auto& mode : control_modes) {
+            print_line("  %-14s : %s\r\n    %s", mode.name, mode.description, mode.argument_usage);
         }
+    }
+
+    static const char* calibration_error_message(CalibrationStatus status) {
+        switch (status) {
+            case CalibrationStatus::EnvironmentError: return "environment error";
+            case CalibrationStatus::VoltageError: return "voltage error";
+            case CalibrationStatus::Busy: return "busy";
+            case CalibrationStatus::CurrentSensorError: return "current sensor error";
+            case CalibrationStatus::DriverError: return "driver error";
+            case CalibrationStatus::EncoderError: return "encoder error";
+            default: return "unknown error";
+        }
+    }
+
+    static bool require_disabled() {
+        if (!qd4310.is_started()) return true;
+        print_line("QDrive is running, please disable it first");
+        return false;
+    }
+
+    static bool confirm(const char *prompt, const char *cancelled) {
+        print_line("%s", prompt);
+        char response;
+        while (!shellRead(&response, 1)) {
+            delay(1);
+        }
+        if (response == 'y' || response == 'Y') return true;
+        print_line("%s", cancelled);
+        return false;
     }
 
     static void print(const char *format, ...) {
-        if (shell.write != silent) {
-            va_list args;
-            va_start(args, format);
-            vprintf(format, args);
-            va_end(args);
+        va_list args;
+        va_start(args, format);
+        vprintf(format, args);
+        va_end(args);
+    }
+
+    template <typename Entry, size_t Count>
+    static const Entry* find_by_name(const Entry (&entries)[Count], const char *name) {
+        for (const auto& entry : entries) {
+            if (strcmp(entry.name, name) == 0) return &entry;
         }
+        return nullptr;
     }
 
-    static signed short silent(char *data, unsigned short len) {
-        (void)data;
-        (void)len;
-        return 0;
-    }
-
-    // 解析 key=value 格式
-    static char* parse_key_value_arg(char *arg) {
-        if (!arg) return nullptr;
-        char *eq = strchr(arg, '=');
-        if (!eq) return nullptr;
-        *eq = '\0';
-        return eq + 1;
-    }
-
-    class Item {
-    public:
+    struct ConfigParameter {
         const char *name;
         const char *description;
         const char *unit;
-        const char *format;
-        void (*print_value)(const Item&);
+        void (*print_value)();
         bool (*set_value)(float);
-
-        template <typename T, size_t N>
-        static const T* find_item(const T (&items)[N], const char *key) {
-            return find_item(items, N, key);
-        }
-
-        template <typename T>
-        static const T* find_item(const T items[], const size_t N, const char *key) {
-            for (size_t i = 0; i < N; ++i) {
-                if (strcmp(items[i].name, key) == 0) return &items[i];
-            }
-            return nullptr;
-        }
+        bool value_optional;
     };
 
-    inline static const Item ConfigItems[] = {
+    template <auto Getter>
+    static void print_float() {
+        print("%.3g", Getter());
+    }
+
+    template <auto Getter>
+    static void print_unsigned() {
+        print("%u", static_cast<unsigned>((qd4310.*Getter)()));
+    }
+
+    template <auto Loop, auto Gain>
+    static float get_pid_gain() {
+        return (qd4310.*Loop).*Gain;
+    }
+
+    static bool set_pid_gain(float gain, unsigned index) {
+        const std::optional<float> value{gain}, empty;
+        return qd4310.set_PID(index == 0 ? value : empty, index == 1 ? value : empty,
+                              index == 2 ? value : empty, index == 3 ? value : empty,
+                              index == 4 ? value : empty, index == 5 ? value : empty);
+    }
+
+    template <auto Loop, auto Gain>
+    static bool set_pid_gain(float value) {
+        constexpr unsigned index = (Loop == &QD4310::pid_speed ? 0 : 3) +
+                                   (Gain == &PID::kp ? 0 : Gain == &PID::ki ? 1 : 2);
+        return set_pid_gain(value, index);
+    }
+
+    template <auto Setter>
+    static bool set_limit(float value) {
+        (qd4310.*Setter)(value);
+        return true;
+    }
+
+    static bool set_uart_baudrate(float value) {
+        if (!qd4310.set_uart_baudrate(static_cast<uint32_t>(value))) {
+            print_line("Invalid UART baud rate: %d, must be between 50'000 and 10'000'000",
+                       static_cast<int>(value));
+            return false;
+        }
+        print_line("UART baud rate applied. Run store to save it.");
+        return true;
+    }
+
+    static bool set_can_baudrate(float value) {
+        if (value >= 1 && value <= 1'000'000 && value == std::trunc(value) &&
+            qd4310.set_can_baudrate(static_cast<uint32_t>(value)))
+            return true;
+        print_line("Unsupported CAN baud rate");
+        return false;
+    }
+
+    static bool set_id(float value) {
+        if (qd4310.set_id(static_cast<uint8_t>(value))) return true;
+        print_line("Invalid ID: %d, must be between 0 and 255", static_cast<int>(value));
+        return false;
+    }
+
+    static bool set_zero_position(float value) {
+        return require_disabled() &&
+               qd4310.set_zero_position(std::isnan(value) ? qd4310.get_angle() : value);
+    }
+
+    static constexpr ConfigParameter config_parameters[] = {
         {
-            "pid.speed.kp", "Speed PID proportional gain", nullptr, "%.3g",
-            [](const Item& self) {
-                print(self.format, qd4310.pid_speed.kp);
-            },
-            [](float value) {
-                qd4310.set_PID(value, std::nullopt, std::nullopt,
-                               std::nullopt, std::nullopt, std::nullopt);
-                return true;
-            }
+            "pid.speed.kp", "Speed PID proportional gain", "",
+            print_float<get_pid_gain<&QD4310::pid_speed, &PID::kp>>, set_pid_gain<&QD4310::pid_speed, &PID::kp>, false
         },
         {
-            "pid.speed.ki", "Speed PID integral gain", nullptr, "%.3g",
-            [](const Item& self) {
-                print(self.format, qd4310.pid_speed.ki);
-            },
-            [](float value) {
-                qd4310.set_PID(std::nullopt, value, std::nullopt,
-                               std::nullopt, std::nullopt, std::nullopt);
-                return true;
-            }
+            "pid.speed.ki", "Speed PID integral gain", "",
+            print_float<get_pid_gain<&QD4310::pid_speed, &PID::ki>>, set_pid_gain<&QD4310::pid_speed, &PID::ki>, false
         },
         {
-            "pid.speed.kd", "Speed PID derivative gain", nullptr, "%.3g",
-            [](const Item& self) {
-                print(self.format, qd4310.pid_speed.kd);
-            },
-            [](float value) {
-                qd4310.set_PID(std::nullopt, std::nullopt, value,
-                               std::nullopt, std::nullopt, std::nullopt);
-                return true;
-            }
+            "pid.speed.kd", "Speed PID derivative gain", "",
+            print_float<get_pid_gain<&QD4310::pid_speed, &PID::kd>>, set_pid_gain<&QD4310::pid_speed, &PID::kd>, false
         },
         {
-            "pid.angle.kp", "Angle PID proportional gain", nullptr, "%.3g",
-            [](const Item& self) {
-                print(self.format, qd4310.pid_angle.kp);
-            },
-            [](float value) {
-                qd4310.set_PID(std::nullopt, std::nullopt, std::nullopt,
-                               value, std::nullopt, std::nullopt);
-                return true;
-            }
+            "pid.angle.kp", "Angle PID proportional gain", "",
+            print_float<get_pid_gain<&QD4310::pid_angle, &PID::kp>>, set_pid_gain<&QD4310::pid_angle, &PID::kp>, false
         },
         {
-            "pid.angle.ki", "Angle PID integral gain", nullptr, "%.3g",
-            [](const Item& self) {
-                print(self.format, qd4310.pid_angle.ki);
-            },
-            [](float value) {
-                qd4310.set_PID(std::nullopt, std::nullopt, std::nullopt,
-                               std::nullopt, value, std::nullopt);
-                return true;
-            }
+            "pid.angle.ki", "Angle PID integral gain", "",
+            print_float<get_pid_gain<&QD4310::pid_angle, &PID::ki>>, set_pid_gain<&QD4310::pid_angle, &PID::ki>, false
         },
         {
-            "pid.angle.kd", "Angle PID derivative gain", nullptr, "%.3g",
-            [](const Item& self) {
-                print(self.format, qd4310.pid_angle.kd);
-            },
-            [](float value) {
-                qd4310.set_PID(std::nullopt, std::nullopt, std::nullopt,
-                               std::nullopt, std::nullopt, value);
-                return true;
-            }
+            "pid.angle.kd", "Angle PID derivative gain", "",
+            print_float<get_pid_gain<&QD4310::pid_angle, &PID::kd>>, set_pid_gain<&QD4310::pid_angle, &PID::kd>, false
         },
         {
-            "limit.speed", "Speed limit in rad/s", "rad/s", "%.3g",
-            [](const Item& self) {
-                if (!std::isfinite(qd4310.max_speed))
-                    print("no limit");
-                else
-                    print(self.format, qd4310.max_speed);
-            },
-            [](float value) {
-                qd4310.set_speed_limit(value);
-                return true;
-            }
+            "limit.speed", "Speed limit in rad/s", "rad/s",
+            print_float<[] { return qd4310.max_speed; }>, set_limit<&QD4310::set_speed_limit>, false
         },
         {
-            "limit.current", "Current limit in A", "A", "%.3g",
-            [](const Item& self) {
-                if (!std::isfinite(qd4310.max_current))
-                    print("no limit");
-                else
-                    print(self.format, qd4310.max_current);
-            },
-            [](const float value) {
-                qd4310.set_current_limit(value);
-                return true;
-            }
+            "limit.current", "Current limit in A", "A",
+            print_float<[] { return qd4310.max_current; }>, set_limit<&QD4310::set_current_limit>, false
         },
         {
-            "uart.baud_rate", "UART BaudRate of the motor (50K-10M)", "bps", "%u",
-            [](const Item& self) {
-                print(self.format, qd4310.uart_baudrate);
-            },
-            [](const float value) {
-                if (!qd4310.set_uart_baudrate(static_cast<uint32_t>(value))) {
-                    print_len("Invalid UART baud rate: %d, must be between 10'000 and 10'000'000",
-                              static_cast<int>(value));
-                    return false;
-                }
-                print_len("UART baud rate will be set after storing and rebooting");
-                return true;
-            }
+            "uart.baud_rate", "UART BaudRate of the motor (50K-10M)", "bps",
+            print_unsigned<&QD4310::get_uart_baudrate>, set_uart_baudrate, false
         },
         {
-            "can.baud_rate", "CAN bus baud rate (up to 1M)", "bps", "%u",
-            [](const Item& self) {
-                print(self.format, qd4310.get_can_baudrate());
-            },
-            [](const float value) {
-                if (!(value >= 1 && value <= 1'000'000) || value != std::trunc(value) ||
-                    !qd4310.set_can_baudrate(static_cast<uint32_t>(value))) {
-                    print_len("Unsupported CAN baud rate");
-                    return false;
-                }
-                return true;
-            }
+            "can.baud_rate", "CAN bus baud rate (up to 1M)", "bps",
+            print_unsigned<&QD4310::get_can_baudrate>, set_can_baudrate, false
         },
         {
-            "id", "ID of the motor (0-255)", nullptr, "%03u",
-            [](const Item& self) {
-                print(self.format, qd4310.get_id());
-            },
-            [](const float value) {
-                if (!qd4310.set_id(static_cast<uint8_t>(value))) {
-                    print_len("Invalid ID: %d, must be between 0 and 255", static_cast<int>(value));
-                    return false;
-                }
-                return true;
-            }
+            "id", "ID of the motor (0-255)", "",
+            [] { print("%03u", static_cast<unsigned>(qd4310.get_id())); }, set_id, false
         },
         {
-            "timeout", "Communication timeout", "s", "%.3g",
-            [](const Item& self) {
-                print(self.format, qd4310.get_timeout());
-            },
-            [](const float value) { return qd4310.set_timeout(value); }
+            "timeout", "Communication timeout", "s",
+            print_float<[] { return qd4310.get_timeout(); }>,
+            [](float value) { return qd4310.set_timeout(value); }, false
         },
         {
-            "zero_pos", "Position zero offset in rad", nullptr, nullptr,
-            nullptr,
-            [](const float value) {
-                if (qd4310.is_started()) {
-                    print_len(PROMPT_DISABLE_FIRST);
-                    return false;
-                }
-                return qd4310.set_zero_position(std::isnan(value) ? qd4310.get_angle() : value);
-            }
+            "zero_pos", "Set and store the zero position (defaults to the current position)", "",
+            nullptr, set_zero_position, true
         },
     };
 
-    struct CtrlItem {
+    struct ControlMode {
         const char *name;
         const char *description;
-        const char *parameters;
+        const char *argument_usage;
         CtrlType type;
-        uint8_t min_args;
-        uint8_t max_args;
+        uint8_t min_arguments;
+        uint8_t max_arguments;
     };
 
-    inline static const CtrlItem CtrlItems[] = {
+    static constexpr ControlMode control_modes[] = {
         {
             "current", "Set current in Q axis", "current(A)",
             CtrlType::CurrentCtrl, 1, 1
@@ -581,7 +442,7 @@ private:
             CtrlType::AngleCtrl, 1, 3
         },
         {
-            "step_angle", "Step an specific angle", "angle(rad) [speed(rad/s) [accel(rad/s^2)]]",
+            "step_angle", "Step by a specified angle", "angle(rad) [speed(rad/s) [accel(rad/s^2)]]",
             CtrlType::StepAngleCtrl, 1, 3
         },
         {
@@ -593,53 +454,27 @@ private:
             CtrlType::MitCtrl, 5, 5
         },
     };
+
+    static_assert([] {
+        for (const auto& mode : control_modes) {
+            if (mode.min_arguments > mode.max_arguments || mode.max_arguments > max_control_arguments) return false;
+        }
+        return true;
+    }());
 };
 
-SHELL_EXPORT_CMD(
-    SHELL_CMD_DISABLE_RETURN|SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-    silent, ShellPlugs::shell_silent, "Disable shell output, reboot to enable again"
-);
-SHELL_EXPORT_CMD(
-    SHELL_CMD_DISABLE_RETURN|SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-    version, ShellPlugs::print_version, Show version info
-);
-SHELL_EXPORT_CMD(
-    SHELL_CMD_DISABLE_RETURN|SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-    reboot, ShellPlugs::shell_reboot, reboot system
-);
-SHELL_EXPORT_CMD(
-    SHELL_CMD_DISABLE_RETURN|SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-    store, ShellPlugs::foc_store, Store configurations
-);
-SHELL_EXPORT_CMD(
-    SHELL_CMD_DISABLE_RETURN|SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-    restore, ShellPlugs::foc_restore, Factory restore
-);
-SHELL_EXPORT_CMD(
-    SHELL_CMD_DISABLE_RETURN|SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-    ctrl, ShellPlugs::foc_ctrl, Set control targets
-);
-SHELL_EXPORT_CMD(
-    SHELL_CMD_DISABLE_RETURN|SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-    config, ShellPlugs::foc_config, Configure system parameters
-);
-SHELL_EXPORT_CMD(
-    SHELL_CMD_DISABLE_RETURN|SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-    calibrate, ShellPlugs::foc_calibrate, Calibrate FOC system
-);
-SHELL_EXPORT_CMD(
-    SHELL_CMD_DISABLE_RETURN|SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-    disable, ShellPlugs::foc_disable, Disable FOC control
-);
-SHELL_EXPORT_CMD(
-    SHELL_CMD_DISABLE_RETURN|SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-    enable, ShellPlugs::foc_enable, Enable FOC control
-);
-SHELL_EXPORT_CMD(
-    SHELL_CMD_DISABLE_RETURN|SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-    status, ShellPlugs::foc_status, Show current motor status
-);
-SHELL_EXPORT_CMD(
-    SHELL_CMD_DISABLE_RETURN|SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-    info, ShellPlugs::foc_info, Show hardware information
-);
+#define SHELL_REGISTER_COMMAND(name, handler, description) \
+    SHELL_EXPORT_CMD(SHELL_CMD_DISABLE_RETURN | SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN), \
+                     name, ShellPlugs::handler, description)
+
+SHELL_REGISTER_COMMAND(version, print_version, Show version info);
+SHELL_REGISTER_COMMAND(reboot, reboot, reboot system);
+SHELL_REGISTER_COMMAND(store, store, Store configurations);
+SHELL_REGISTER_COMMAND(restore, restore, Factory restore);
+SHELL_REGISTER_COMMAND(ctrl, control, Set control targets);
+SHELL_REGISTER_COMMAND(config, configure, Configure system parameters);
+SHELL_REGISTER_COMMAND(calibrate, calibrate, Calibrate FOC system);
+SHELL_REGISTER_COMMAND(disable, disable, Disable FOC control);
+SHELL_REGISTER_COMMAND(enable, enable, Enable FOC control);
+SHELL_REGISTER_COMMAND(status, print_motor_status, Show current motor status);
+SHELL_REGISTER_COMMAND(info, print_hardware_info, Show hardware information);

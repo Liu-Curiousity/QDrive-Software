@@ -14,13 +14,14 @@
 
 #ifdef __cplusplus
 extern "C" {
-
 #endif
 
 #include "stdbool.h"
 
 uint8_t CRC8(const uint8_t *data, uint32_t len, uint8_t polynomial, uint8_t init,
              uint8_t xor_out, bool input_invert, bool output_invert);
+
+float atof_lite(const char *s);
 
 #ifdef __cplusplus
 };
