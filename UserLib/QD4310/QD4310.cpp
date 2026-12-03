@@ -145,9 +145,9 @@ bool QD4310::set_PID(const std::optional<float>& pid_speed_kp,
     return true;
 }
 
-bool QD4310::set_zero_position(const std::optional<float> position) {
+bool QD4310::set_zero_position() {
     if (is_started()) return false; // 如果电机已经启动,则不能设置零点
-    zero_pos = wrap(zero_pos + position.value_or(get_angle()), 0, 2 * numbers::pi_v<float>);
+    zero_pos = wrap(zero_pos + get_angle());
     return store_record(ZERO_POSITION_ADDRESS, &zero_pos, sizeof(zero_pos));
 }
 

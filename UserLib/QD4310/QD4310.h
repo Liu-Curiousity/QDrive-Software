@@ -114,10 +114,9 @@ public:
 
     /**
      * @brief 设置位置零点
-     * @param position 位置零点,单位rad
      * @return 设置成功返回true,失败返回false
      */
-    bool set_zero_position(std::optional<float> position = {});
+    bool set_zero_position();
 
     /**
      * @brief 设置UART波特率
