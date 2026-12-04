@@ -70,13 +70,6 @@ const osThreadAttr_t CommunicateTask_attributes = {
   .priority = (osPriority_t) osPriorityAboveNormal,
   .stack_size = 256 * 4
 };
-/* Definitions for StartShell */
-osThreadId_t StartShellHandle;
-const osThreadAttr_t StartShell_attributes = {
-  .name = "LetterStartShell",
-  .priority = (osPriority_t) osPriorityNormal,
-  .stack_size = 512 * 4
-};
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
@@ -86,7 +79,6 @@ const osThreadAttr_t StartShell_attributes = {
 void StartDebugTask(void *argument);
 extern void StartFOCTask(void *argument);
 extern void StartCommunicateTask(void *argument);
-extern void StartStartShell(void *argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
@@ -125,9 +117,6 @@ void MX_FREERTOS_Init(void) {
 
   /* creation of CommunicateTask */
   CommunicateTaskHandle = osThreadNew(StartCommunicateTask, NULL, &CommunicateTask_attributes);
-
-  /* creation of StartShell */
-  StartShellHandle = osThreadNew(StartLetterShell, NULL, &StartShell_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
     /* add threads, ... */

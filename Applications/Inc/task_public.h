@@ -25,7 +25,6 @@ extern "C" {
 void StartDebugTask(void *argument);
 void StartFOCTask(void *argument);
 void StartCommunicateTask(void *argument);
-void StartLetterShell(void *argument);
 /**======================================================================================**/
 
 #ifdef __cplusplus
