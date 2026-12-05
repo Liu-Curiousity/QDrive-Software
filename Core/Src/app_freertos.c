@@ -23,8 +23,6 @@
 #include "main.h"
 #include "cmsis_os.h"
 
-#include "usb_device.h"
-
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "task_public.h"
@@ -49,13 +47,6 @@
 /* USER CODE BEGIN Variables */
 
 /* USER CODE END Variables */
-/* Definitions for DebugTask */
-osThreadId_t DebugTaskHandle;
-const osThreadAttr_t DebugTask_attributes = {
-  .name = "DebugTask",
-  .priority = (osPriority_t) osPriorityNormal,
-  .stack_size = 64 * 4
-};
 /* Definitions for FOCTask */
 osThreadId_t FOCTaskHandle;
 const osThreadAttr_t FOCTask_attributes = {
@@ -76,7 +67,6 @@ const osThreadAttr_t CommunicateTask_attributes = {
 
 /* USER CODE END FunctionPrototypes */
 
-void StartDebugTask(void *argument);
 extern void StartFOCTask(void *argument);
 extern void StartCommunicateTask(void *argument);
 
@@ -109,9 +99,6 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
-  /* creation of DebugTask */
-  DebugTaskHandle = osThreadNew(StartDebugTask, NULL, &DebugTask_attributes);
-
   /* creation of FOCTask */
   FOCTaskHandle = osThreadNew(StartFOCTask, NULL, &FOCTask_attributes);
 
@@ -126,26 +113,6 @@ void MX_FREERTOS_Init(void) {
     /* add events, ... */
   /* USER CODE END RTOS_EVENTS */
 
-}
-
-/* USER CODE BEGIN Header_StartDebugTask */
-/**
-  * @brief  Function implementing the DebugTask thread.
-  * @param  argument: Not used
-  * @retval None
-  */
-/* USER CODE END Header_StartDebugTask */
-__weak void StartDebugTask(void *argument)
-{
-  /* init code for USB_Device */
-  MX_USB_Device_Init();
-  /* USER CODE BEGIN StartDebugTask */
-  /* Infinite loop */
-  for(;;)
-  {
-    osDelay(1);
-  }
-  /* USER CODE END StartDebugTask */
 }
 
 /* Private application code --------------------------------------------------*/
