@@ -24,8 +24,6 @@
 #ifndef FOC_QD4310_QD4310_H
 #define FOC_QD4310_QD4310_H
 
-#include <optional>
-
 #include "QDriveExt.h"
 #include "Storage.h"
 #include "main.h"
@@ -49,13 +47,19 @@ public:
     };
 
     enum class CommandResult : uint8_t {
-        Success = 0,
-        PendingRestart,
-        UnknownParameter = 0x03,
-        InvalidValue,
-        RequiresDisabled,
-        StorageError,
-        OperationError,
+        Success = 0x00,
+        Failure = 0x01,
+        UnknownParameter = 0x02,
+        InvalidValue = 0x03,
+        ReadOnly = 0x04,
+        RequiresDisabled = 0x05,
+        StorageError = 0x06,
+        OperationError = 0x07,
+        CalibrationEnvironmentError = 0x11,
+        CalibrationVoltageError = 0x12,
+        CalibrationCurrentSensorError = 0x13,
+        CalibrationDriverError = 0x14,
+        CalibrationEncoderError = 0x15,
     };
 
     enum ErrorCode : uint8_t {
@@ -113,7 +117,7 @@ public:
     [[nodiscard]] auto get_current_limit() const { return max_current; }
     [[nodiscard]] auto get_uart_baudrate() const { return uart_baudrate; }
     [[nodiscard]] auto get_can_baudrate() const { return can_baudrate; }
-    [[nodiscard]] std::optional<CtrlType> get_configured_mode() const;
+    [[nodiscard]] auto get_configured_mode() const { return configured_mode; }
 
     bool set_zero_position();
     bool set_timeout(float new_timeout);
@@ -133,6 +137,7 @@ public:
      * @return ErrorCode 错误码
      */
     ErrorCode error_detect();
+    void clear_errors();
 
     /**
      * @brief QD4310控制设置函数
@@ -151,7 +156,7 @@ public:
 
     void restore_parameters();
     bool store_parameters();
-    CommandResult read_parameter(Parameter parameter, uint32_t &value);
+    CommandResult read_parameter(Parameter parameter, uint32_t& value);
     CommandResult write_parameter(Parameter parameter, uint32_t value);
 
 protected:
@@ -171,15 +176,15 @@ protected:
     Storage& storage;                // 存储器
 
 private:
-    static constexpr uint32_t NO_CONTROL_MODE = UINT32_MAX;
     struct CommunicationParameters {
         uint32_t uart_baudrate{115200};
         uint32_t can_baudrate{DEFAULT_CAN_BAUDRATE};
         uint8_t id{0};
     } configured_communication;
-    uint32_t configured_mode{NO_CONTROL_MODE};
 
-    float *float_parameter(Parameter parameter);
+    CtrlType configured_mode{CtrlType::CurrentCtrl};
+
+    float* float_parameter(Parameter parameter);
     void init_uart_baudrate(uint32_t baudrate);
     void init_can_baudrate(uint32_t baudrate);
     void load_storage();

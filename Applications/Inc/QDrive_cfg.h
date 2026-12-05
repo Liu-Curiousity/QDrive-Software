@@ -68,7 +68,7 @@ extern "C" {
 #define MAX_ANGLE                   ((float)M_PI)       // rad
 #define MAX_SPEED                   100.0f              // rad/s
 #define MAX_TORQUE                  0.45f               // Nm
-#define MAX_ACCEL                   5000.0f             // rad/(s^2)
+#define MAX_ACCEL                   2500.0f             // rad/(s^2)
 #define MAX_KP                      2.5f                // Nm/rad
 #define MAX_KD                      0.5f                // Nm/(rad/s)
 

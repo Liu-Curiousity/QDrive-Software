@@ -207,6 +207,12 @@ auto QD4310::error_detect() -> ErrorCode {
     return error_code;
 }
 
+void QD4310::clear_errors() {
+    irqMutex mutex;
+    timeout_time = 0.0f;
+    error_code = static_cast<ErrorCode>(error_code & (CalibrationError | VoltageError));
+}
+
 void QD4310::restore_parameters() {
     irqMutex mutex;
     set_speed_kp(FOC_SPEED_KP);
@@ -219,11 +225,7 @@ void QD4310::restore_parameters() {
     set_current_limit(FOC_MAX_CURRENT);
     set_timeout(0);
     configured_communication = {};
-}
-
-std::optional<QD4310::CtrlType> QD4310::get_configured_mode() const {
-    if (configured_mode == NO_CONTROL_MODE) return nullopt;
-    return static_cast<CtrlType>(configured_mode);
+    configured_mode = CtrlType::CurrentCtrl;
 }
 
 float *QD4310::float_parameter(const Parameter parameter) {
@@ -247,27 +249,23 @@ auto QD4310::read_parameter(const Parameter parameter, uint32_t &value) -> Comma
         return CommandResult::Success;
     }
 
-    uint32_t active_value;
     switch (parameter) {
         case Parameter::NodeId:
             value = configured_communication.id;
-            active_value = id;
             break;
         case Parameter::CanBaudrate:
             value = configured_communication.can_baudrate;
-            active_value = can_baudrate;
             break;
         case Parameter::UartBaudrate:
             value = configured_communication.uart_baudrate;
-            active_value = uart_baudrate;
             break;
         case Parameter::ControlMode:
-            value = configured_mode;
-            return CommandResult::Success;
+            value = static_cast<uint32_t>(configured_mode);
+            break;
         default:
             return CommandResult::UnknownParameter;
     }
-    return value == active_value ? CommandResult::Success : CommandResult::PendingRestart;
+    return CommandResult::Success;
 }
 
 auto QD4310::write_parameter(const Parameter parameter, uint32_t value) -> CommandResult {
@@ -295,12 +293,12 @@ auto QD4310::write_parameter(const Parameter parameter, uint32_t value) -> Comma
             break;
         case Parameter::ControlMode:
             if (value > static_cast<uint32_t>(CtrlType::MitCtrl)) return CommandResult::InvalidValue;
-            configured_mode = value;
-            return CommandResult::Success;
+            configured_mode = static_cast<CtrlType>(value);
+            break;
         default:
             return CommandResult::UnknownParameter;
     }
-    return read_parameter(parameter, value);
+    return CommandResult::Success;
 }
 
 bool QD4310::store_parameters() {
@@ -309,7 +307,7 @@ bool QD4310::store_parameters() {
         pid_angle.kp, pid_angle.ki, pid_angle.kd,
         max_speed, max_current, timeout,
         configured_communication.uart_baudrate, configured_communication.id, configured_communication.can_baudrate,
-        configured_mode
+        static_cast<uint32_t>(configured_mode)
     };
     return store_record(PARAMETERS_ADDRESS, &parameters, sizeof(parameters));
 }
@@ -328,7 +326,6 @@ void QD4310::load_storage() {
 
     Parameters parameters{};
     parameters.can_baud_rate = DEFAULT_CAN_BAUDRATE;
-    parameters.control_mode = NO_CONTROL_MODE;
     if (load_record(PARAMETERS_ADDRESS, &parameters, sizeof(parameters)) ||
         load_record(PARAMETERS_ADDRESS, &parameters, offsetof(Parameters, control_mode)) ||
         load_record(PARAMETERS_ADDRESS, &parameters, offsetof(Parameters, can_baud_rate))) {
@@ -346,7 +343,7 @@ void QD4310::load_storage() {
         init_can_baudrate(parameters.can_baud_rate);
         configured_communication = {uart_baudrate, can_baudrate, id};
         if (parameters.control_mode <= static_cast<uint32_t>(CtrlType::MitCtrl))
-            configured_mode = parameters.control_mode;
+            configured_mode = static_cast<CtrlType>(parameters.control_mode);
     }
 
     load_record(ZERO_POSITION_ADDRESS, &zero_pos, sizeof(zero_pos));
