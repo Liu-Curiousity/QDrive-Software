@@ -42,6 +42,8 @@ namespace {
     constexpr uint32_t PARAMETERS_ADDRESS = 0x200;
     constexpr uint32_t ANTICOGGING_ADDRESS = 0x800;
     constexpr uint32_t STORAGE_MAGIC = 0x51443431;
+    constexpr float CONTROL_RANGE_MIN = 1e-6f;
+    constexpr float CONTROL_RANGE_MAX = 1e6f;
 
     struct BaseCalibration {
         float zero_electric_angle;
@@ -66,8 +68,13 @@ namespace {
         uint32_t id;
         uint32_t can_baud_rate;
         uint32_t control_mode;
+        QD4310::ControlRanges control_ranges;
     };
 }
+
+constexpr QD4310::ControlRanges QD4310::DEFAULT_CONTROL_RANGES{
+    MAX_ANGLE, MAX_SPEED, MAX_TORQUE, MAX_ACCEL, MAX_KP, MAX_KD
+};
 
 struct QD4310::Parameter {
     enum class Field : uint16_t {
@@ -90,6 +97,12 @@ struct QD4310::Parameter {
         PhaseInductance = 0x0011,
         PhaseResistance = 0x0012,
         TorqueConstant = 0x0013,
+        AngleRange = 0x0014,
+        SpeedRange = 0x0015,
+        TorqueRange = 0x0016,
+        AccelerationRange = 0x0017,
+        KpRange = 0x0018,
+        KdRange = 0x0019,
     };
 
     Field field;
@@ -121,6 +134,12 @@ const QD4310::Parameter* QD4310::Parameter::find(const uint16_t address) {
         {Field::PhaseInductance, false, FOC_PHASE_INDUCTANCE, FOC_PHASE_INDUCTANCE},
         {Field::PhaseResistance, false, FOC_PHASE_RESISTANCE, FOC_PHASE_RESISTANCE},
         {Field::TorqueConstant, false, FOC_TORQUE_CONSTANT, FOC_TORQUE_CONSTANT},
+        {Field::AngleRange, true, CONTROL_RANGE_MIN, CONTROL_RANGE_MAX},
+        {Field::SpeedRange, true, CONTROL_RANGE_MIN, CONTROL_RANGE_MAX},
+        {Field::TorqueRange, true, CONTROL_RANGE_MIN, CONTROL_RANGE_MAX},
+        {Field::AccelerationRange, true, CONTROL_RANGE_MIN, CONTROL_RANGE_MAX},
+        {Field::KpRange, true, CONTROL_RANGE_MIN, CONTROL_RANGE_MAX},
+        {Field::KdRange, true, CONTROL_RANGE_MIN, CONTROL_RANGE_MAX},
     };
     static_assert([] {
         for (unsigned i = 0; i < size(parameters); ++i)
@@ -286,6 +305,7 @@ void QD4310::restore_parameters() {
     set_timeout(0);
     configured_communication = {};
     configured_mode = CtrlType::CurrentCtrl;
+    control_ranges = DEFAULT_CONTROL_RANGES;
 }
 
 void* QD4310::parameter_pointer(const Parameter& parameter) {
@@ -303,6 +323,12 @@ void* QD4310::parameter_pointer(const Parameter& parameter) {
         case Parameter::Field::CanBaudrate: return &configured_communication.can_baudrate;
         case Parameter::Field::UartBaudrate: return &configured_communication.uart_baudrate;
         case Parameter::Field::ControlMode: return &configured_mode;
+        case Parameter::Field::AngleRange: return &control_ranges.angle;
+        case Parameter::Field::SpeedRange: return &control_ranges.speed;
+        case Parameter::Field::TorqueRange: return &control_ranges.torque;
+        case Parameter::Field::AccelerationRange: return &control_ranges.acceleration;
+        case Parameter::Field::KpRange: return &control_ranges.kp;
+        case Parameter::Field::KdRange: return &control_ranges.kd;
         default: return nullptr;
     }
 }
@@ -322,7 +348,7 @@ auto QD4310::read_parameter(const uint16_t address, uint32_t& value) -> CommandR
     }
 
     const void *setting = parameter_pointer(*parameter);
-    if (field <= Field::Timeout) value = bit_cast<uint32_t>(*static_cast<const float*>(setting));
+    if (field <= Field::Timeout || field >= Field::AngleRange) value = bit_cast<uint32_t>(*static_cast<const float*>(setting));
     else if (field == Field::NodeId) value = *static_cast<const uint8_t*>(setting);
     else if (field == Field::ControlMode) value = static_cast<uint32_t>(*static_cast<const CtrlType*>(setting));
     else value = *static_cast<const uint32_t*>(setting);
@@ -336,9 +362,11 @@ auto QD4310::write_parameter(const uint16_t address, uint32_t value) -> CommandR
 
     using Field = Parameter::Field;
     const auto field = parameter->field;
-    const bool is_float = field <= Field::Timeout;
+    const bool is_control_range = field >= Field::AngleRange;
+    const bool is_float = field <= Field::Timeout || is_control_range;
     const float number = is_float ? bit_cast<float>(value) : static_cast<float>(value);
-    if (number < parameter->min || number > parameter->max) return CommandResult::InvalidValue;
+    if (number < parameter->min || number > parameter->max || (is_control_range && isnan(number)))
+        return CommandResult::InvalidValue;
     if (field == Field::CanBaudrate && !CAN_IsBaudRateValid(value)) return CommandResult::InvalidValue;
 
     void *setting = parameter_pointer(*parameter);
@@ -361,7 +389,7 @@ bool QD4310::store_parameters() {
         pid_angle.kp, pid_angle.ki, pid_angle.kd,
         max_speed, max_current, timeout,
         configured_communication.uart_baudrate, configured_communication.id, configured_communication.can_baudrate,
-        static_cast<uint32_t>(configured_mode)
+        static_cast<uint32_t>(configured_mode), control_ranges
     };
     return store_record(PARAMETERS_ADDRESS, &parameters, sizeof(parameters));
 }
@@ -380,7 +408,9 @@ void QD4310::load_storage() {
 
     Parameters parameters{};
     parameters.can_baud_rate = DEFAULT_CAN_BAUDRATE;
+    parameters.control_ranges = DEFAULT_CONTROL_RANGES;
     if (load_record(PARAMETERS_ADDRESS, &parameters, sizeof(parameters)) ||
+        load_record(PARAMETERS_ADDRESS, &parameters, offsetof(Parameters, control_ranges)) ||
         load_record(PARAMETERS_ADDRESS, &parameters, offsetof(Parameters, control_mode)) ||
         load_record(PARAMETERS_ADDRESS, &parameters, offsetof(Parameters, can_baud_rate))) {
         set_speed_kp(parameters.speed_kp);
@@ -398,6 +428,7 @@ void QD4310::load_storage() {
         configured_communication = {uart_baudrate, can_baudrate, id};
         if (parameters.control_mode <= static_cast<uint32_t>(CtrlType::MitCtrl))
             configured_mode = static_cast<CtrlType>(parameters.control_mode);
+        control_ranges = parameters.control_ranges;
     }
 
     load_record(ZERO_POSITION_ADDRESS, &zero_pos, sizeof(zero_pos));

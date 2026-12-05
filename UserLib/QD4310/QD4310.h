@@ -30,6 +30,15 @@
 
 class QD4310 : public QDriveExt {
 public:
+    struct ControlRanges {
+        float angle;
+        float speed;
+        float torque;
+        float acceleration;
+        float kp;
+        float kd;
+    };
+
     enum class CommandResult : uint8_t {
         Success = 0x00,
         Failure = 0x01,
@@ -102,6 +111,7 @@ public:
     [[nodiscard]] auto get_uart_baudrate() const { return uart_baudrate; }
     [[nodiscard]] auto get_can_baudrate() const { return can_baudrate; }
     [[nodiscard]] auto get_configured_mode() const { return configured_mode; }
+    [[nodiscard]] const ControlRanges& get_control_ranges() const { return control_ranges; }
 
     bool set_zero_position();
     bool set_timeout(float new_timeout);
@@ -167,6 +177,8 @@ private:
     } configured_communication;
 
     CtrlType configured_mode{CtrlType::CurrentCtrl};
+    static const ControlRanges DEFAULT_CONTROL_RANGES;
+    ControlRanges control_ranges{DEFAULT_CONTROL_RANGES};
 
     struct Parameter;
     void* parameter_pointer(const Parameter& parameter);

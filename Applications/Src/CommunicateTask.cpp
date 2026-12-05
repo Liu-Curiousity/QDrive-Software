@@ -115,27 +115,28 @@ static void enqueue_request(const uint16_t id, const PlugType plug, const uint8_
 }
 
 static bool set_control(const CtrlType mode, const uint8_t *data) {
+    const auto& ranges = qd4310.get_control_ranges();
     switch (mode) {
         case CtrlType::CurrentCtrl: {
             return qd4310.ctrl(
                 mode,
-                read_16(data) * (MAX_TORQUE / (INT16_MAX * FOC_TORQUE_CONSTANT))
+                read_16(data) * (ranges.torque / (INT16_MAX * FOC_TORQUE_CONSTANT))
             );
         }
         case CtrlType::SpeedCtrl:
         case CtrlType::LowSpeedCtrl:
             return qd4310.ctrl(
                 mode,
-                read_16(data) * (MAX_SPEED / INT16_MAX),
-                read_16(data + 2) * (MAX_ACCEL / INT16_MAX)
+                read_16(data) * (ranges.speed / INT16_MAX),
+                read_16(data + 2) * (ranges.acceleration / INT16_MAX)
             );
         case CtrlType::AngleCtrl:
         case CtrlType::StepAngleCtrl: {
             return qd4310.ctrl(
                 mode,
-                read_16(data) * (MAX_ANGLE / INT16_MAX),
-                read_16(data + 2) * (MAX_SPEED / INT16_MAX),
-                read_16(data + 4) * (MAX_ACCEL / INT16_MAX)
+                read_16(data) * (ranges.angle / INT16_MAX),
+                read_16(data + 2) * (ranges.speed / INT16_MAX),
+                read_16(data + 4) * (ranges.acceleration / INT16_MAX)
             );
         }
         case CtrlType::MitCtrl: {
@@ -147,11 +148,11 @@ static bool set_control(const CtrlType mode, const uint8_t *data) {
 
             return qd4310.ctrl(
                 mode,
-                position * (MAX_ANGLE / INT16_MAX),
-                speed * (MAX_SPEED / INT12_MAX),
-                kp * (MAX_KP / (INT12_MAX * FOC_TORQUE_CONSTANT)),
-                kd * (MAX_KD / (INT12_MAX * FOC_TORQUE_CONSTANT)),
-                torque * (MAX_TORQUE / (INT12_MAX * FOC_TORQUE_CONSTANT))
+                position * (ranges.angle / INT16_MAX),
+                speed * (ranges.speed / INT12_MAX),
+                kp * (ranges.kp / (INT12_MAX * FOC_TORQUE_CONSTANT)),
+                kd * (ranges.kd / (INT12_MAX * FOC_TORQUE_CONSTANT)),
+                torque * (ranges.torque / (INT12_MAX * FOC_TORQUE_CONSTANT))
             );
         }
         default:
@@ -209,9 +210,10 @@ static void send_feedback(const RxPack& request, const bool status) {
     uint8_t data[DATA_SIZE];
     data[0] = qd4310.is_started() | status << 1 | static_cast<uint8_t>(qd4310.get_ctrl_type()) << 4;
     data[1] = qd4310.error_code;
-    const float torque = clamp(qd4310.get_current() * (FOC_TORQUE_CONSTANT / MAX_TORQUE), -1.0f, 1.0f);
-    const float speed = clamp(qd4310.get_speed() / MAX_SPEED, -1.0f, 1.0f);
-    const float angle = qd4310.get_angle() / MAX_ANGLE;
+    const auto& ranges = qd4310.get_control_ranges();
+    const float torque = clamp(qd4310.get_current() * (FOC_TORQUE_CONSTANT / ranges.torque), -1.0f, 1.0f);
+    const float speed = clamp(qd4310.get_speed() / ranges.speed, -1.0f, 1.0f);
+    const float angle = clamp(qd4310.get_angle() / ranges.angle, -1.0f, 1.0f);
     write_u16(data + 2, static_cast<int16_t>(angle * INT16_MAX));
     write_u16(data + 4, static_cast<int16_t>(speed * INT16_MAX));
     write_u16(data + 6, static_cast<int16_t>(torque * INT16_MAX));
