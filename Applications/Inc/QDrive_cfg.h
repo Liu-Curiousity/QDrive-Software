@@ -65,8 +65,7 @@ extern "C" {
 #define FOC_ANGLE_KD                0.0f
 
 /*=========================通信参数==========================*/
-#define MAX_ANGLE                   ((float)(2 * M_PI)) // rad
-#define MAX_STEP_ANGLE              ((float)(2 * M_PI)) // rad
+#define MAX_ANGLE                   ((float)M_PI)       // rad
 #define MAX_SPEED                   100.0f              // rad/s
 #define MAX_TORQUE                  0.45f               // Nm
 #define MAX_ACCEL                   5000.0f             // rad/(s^2)

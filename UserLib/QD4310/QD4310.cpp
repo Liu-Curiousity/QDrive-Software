@@ -26,6 +26,8 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "task_public.h"
+#include <bit>
+#include <cmath>
 #include <cstddef>
 #include <numbers>
 #include "usart.h"
@@ -61,8 +63,16 @@ namespace {
         uint32_t uart_baud_rate;
         uint32_t id;
         uint32_t can_baud_rate;
+        uint32_t control_mode;
     };
+
+    bool valid_uart_baudrate(const uint32_t baudrate) {
+        return baudrate >= 50'000 && baudrate <= 10'000'000;
+    }
 }
+
+bool CAN_InitBaudRate(uint32_t baudrate);
+bool CAN_IsBaudRateValid(uint32_t baudrate);
 
 void QD4310::init() {
     // 1.初始化flash
@@ -91,7 +101,7 @@ bool QD4310::stop() {
 
 auto QD4310::calibrate() -> CalibrationStatus {
     if (error_code & VoltageError) return CalibrationStatus::VoltageError;          // 如果电压异常,则不能校准
-    if (error_code & ~CalibrationError) return CalibrationStatus::EnvironmentError; // 如果有错误,则不能校准
+    if (error_code & ~(CalibrationError | TimeoutError)) return CalibrationStatus::EnvironmentError;
     const auto status = QDriveExt::calibrate();
     if (status == CalibrationStatus::Success) {
         const BaseCalibration calibration{
@@ -140,32 +150,18 @@ bool QD4310::set_zero_position() {
     return store_record(ZERO_POSITION_ADDRESS, &zero_pos, sizeof(zero_pos));
 }
 
-/**
- * @brief 设置UART波特率
- * @param baudrate 波特率,单位bps
- * @return 设置成功返回true,失败返回false
- */
-bool QD4310::set_uart_baudrate(const uint32_t baudrate) {
-    if (baudrate < 50'000 || baudrate > 10'000'000) return false; // 波特率必须在50'000-10'000'000之间
-    if (baudrate == uart_baudrate) return true;
-    HAL_UART_DeInit(&huart3);
+void QD4310::init_uart_baudrate(const uint32_t baudrate) {
+    if (!valid_uart_baudrate(baudrate) || baudrate == uart_baudrate) return;
     huart3.Init.BaudRate = baudrate;
     if (HAL_UART_Init(&huart3) != HAL_OK) {
         Error_Handler();
     }
-    // 软件触发进HAL_UART_ErrorCallback,以重新开启接受
-    HAL_UART_ErrorCallback(&huart3);
     uart_baudrate = baudrate;
-    return true;
 }
 
-bool CAN_SetBaudRate(uint32_t baudrate);
-
-bool QD4310::set_can_baudrate(const uint32_t baudrate) {
-    if (baudrate == can_baudrate) return true;
-    if (!CAN_SetBaudRate(baudrate)) return false;
-    can_baudrate = baudrate;
-    return true;
+void QD4310::init_can_baudrate(const uint32_t baudrate) {
+    if (baudrate != can_baudrate && CAN_InitBaudRate(baudrate))
+        can_baudrate = baudrate;
 }
 
 auto QD4310::error_detect() -> ErrorCode {
@@ -212,25 +208,108 @@ auto QD4310::error_detect() -> ErrorCode {
 }
 
 void QD4310::restore_parameters() {
+    irqMutex mutex;
     set_speed_kp(FOC_SPEED_KP);
-    set_speed_ki(FOC_SPEED_KP);
-    set_speed_kd(FOC_SPEED_KP);
+    set_speed_ki(FOC_SPEED_KI);
+    set_speed_kd(FOC_SPEED_KD);
     set_angle_kp(FOC_ANGLE_KP);
     set_angle_ki(FOC_ANGLE_KI);
     set_angle_kd(FOC_ANGLE_KD);
     set_speed_limit(FOC_MAX_SPEED);
     set_current_limit(FOC_MAX_CURRENT);
-    set_id(0);
     set_timeout(0);
-    set_uart_baudrate(115200);
-    set_can_baudrate(DEFAULT_CAN_BAUDRATE);
+    configured_communication = {};
+}
+
+std::optional<QD4310::CtrlType> QD4310::get_configured_mode() const {
+    if (configured_mode == NO_CONTROL_MODE) return nullopt;
+    return static_cast<CtrlType>(configured_mode);
+}
+
+float *QD4310::float_parameter(const Parameter parameter) {
+    switch (parameter) {
+        case Parameter::SpeedKp: return &pid_speed.kp;
+        case Parameter::SpeedKi: return &pid_speed.ki;
+        case Parameter::SpeedKd: return &pid_speed.kd;
+        case Parameter::AngleKp: return &pid_angle.kp;
+        case Parameter::AngleKi: return &pid_angle.ki;
+        case Parameter::AngleKd: return &pid_angle.kd;
+        case Parameter::SpeedLimit: return &max_speed;
+        case Parameter::CurrentLimit: return &max_current;
+        case Parameter::Timeout: return &timeout;
+        default: return nullptr;
+    }
+}
+
+auto QD4310::read_parameter(const Parameter parameter, uint32_t &value) -> CommandResult {
+    if (const auto *setting = float_parameter(parameter)) {
+        value = bit_cast<uint32_t>(*setting);
+        return CommandResult::Success;
+    }
+
+    uint32_t active_value;
+    switch (parameter) {
+        case Parameter::NodeId:
+            value = configured_communication.id;
+            active_value = id;
+            break;
+        case Parameter::CanBaudrate:
+            value = configured_communication.can_baudrate;
+            active_value = can_baudrate;
+            break;
+        case Parameter::UartBaudrate:
+            value = configured_communication.uart_baudrate;
+            active_value = uart_baudrate;
+            break;
+        case Parameter::ControlMode:
+            value = configured_mode;
+            return CommandResult::Success;
+        default:
+            return CommandResult::UnknownParameter;
+    }
+    return value == active_value ? CommandResult::Success : CommandResult::PendingRestart;
+}
+
+auto QD4310::write_parameter(const Parameter parameter, uint32_t value) -> CommandResult {
+    if (auto *setting = float_parameter(parameter)) {
+        const float number = bit_cast<float>(value);
+        if (!isfinite(number) || (parameter >= Parameter::SpeedLimit && number < 0))
+            return CommandResult::InvalidValue;
+        irqMutex mutex;
+        *setting = number;
+        return CommandResult::Success;
+    }
+
+    switch (parameter) {
+        case Parameter::NodeId:
+            if (value > UINT8_MAX) return CommandResult::InvalidValue;
+            configured_communication.id = value;
+            break;
+        case Parameter::CanBaudrate:
+            if (!CAN_IsBaudRateValid(value)) return CommandResult::InvalidValue;
+            configured_communication.can_baudrate = value;
+            break;
+        case Parameter::UartBaudrate:
+            if (!valid_uart_baudrate(value)) return CommandResult::InvalidValue;
+            configured_communication.uart_baudrate = value;
+            break;
+        case Parameter::ControlMode:
+            if (value > static_cast<uint32_t>(CtrlType::MitCtrl)) return CommandResult::InvalidValue;
+            configured_mode = value;
+            return CommandResult::Success;
+        default:
+            return CommandResult::UnknownParameter;
+    }
+    return read_parameter(parameter, value);
 }
 
 bool QD4310::store_parameters() {
     const Parameters parameters{
         pid_speed.kp, pid_speed.ki, pid_speed.kd,
         pid_angle.kp, pid_angle.ki, pid_angle.kd,
-        max_speed, max_current, timeout, uart_baudrate, id, can_baudrate
+        max_speed, max_current, timeout,
+        configured_communication.uart_baudrate, configured_communication.id, configured_communication.can_baudrate,
+        configured_mode
     };
     return store_record(PARAMETERS_ADDRESS, &parameters, sizeof(parameters));
 }
@@ -249,7 +328,9 @@ void QD4310::load_storage() {
 
     Parameters parameters{};
     parameters.can_baud_rate = DEFAULT_CAN_BAUDRATE;
+    parameters.control_mode = NO_CONTROL_MODE;
     if (load_record(PARAMETERS_ADDRESS, &parameters, sizeof(parameters)) ||
+        load_record(PARAMETERS_ADDRESS, &parameters, offsetof(Parameters, control_mode)) ||
         load_record(PARAMETERS_ADDRESS, &parameters, offsetof(Parameters, can_baud_rate))) {
         set_speed_kp(parameters.speed_kp);
         set_speed_ki(parameters.speed_ki);
@@ -261,8 +342,11 @@ void QD4310::load_storage() {
         set_current_limit(parameters.max_current);
         set_id(parameters.id);
         set_timeout(parameters.timeout);
-        set_uart_baudrate(parameters.uart_baud_rate);
-        set_can_baudrate(parameters.can_baud_rate);
+        init_uart_baudrate(parameters.uart_baud_rate);
+        init_can_baudrate(parameters.can_baud_rate);
+        configured_communication = {uart_baudrate, can_baudrate, id};
+        if (parameters.control_mode <= static_cast<uint32_t>(CtrlType::MitCtrl))
+            configured_mode = parameters.control_mode;
     }
 
     load_record(ZERO_POSITION_ADDRESS, &zero_pos, sizeof(zero_pos));

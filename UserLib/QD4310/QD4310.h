@@ -24,12 +24,40 @@
 #ifndef FOC_QD4310_QD4310_H
 #define FOC_QD4310_QD4310_H
 
+#include <optional>
+
 #include "QDriveExt.h"
 #include "Storage.h"
 #include "main.h"
 
 class QD4310 : public QDriveExt {
 public:
+    enum class Parameter : uint16_t {
+        SpeedKp = 0x0001,
+        SpeedKi,
+        SpeedKd,
+        AngleKp,
+        AngleKi,
+        AngleKd,
+        SpeedLimit,
+        CurrentLimit,
+        Timeout,
+        NodeId,
+        CanBaudrate,
+        UartBaudrate,
+        ControlMode,
+    };
+
+    enum class CommandResult : uint8_t {
+        Success = 0,
+        PendingRestart,
+        UnknownParameter = 0x03,
+        InvalidValue,
+        RequiresDisabled,
+        StorageError,
+        OperationError,
+    };
+
     enum ErrorCode : uint8_t {
         NoError = 0b0000'0000,
         CalibrationError = 0b0000'0001,
@@ -85,11 +113,10 @@ public:
     [[nodiscard]] auto get_current_limit() const { return max_current; }
     [[nodiscard]] auto get_uart_baudrate() const { return uart_baudrate; }
     [[nodiscard]] auto get_can_baudrate() const { return can_baudrate; }
+    [[nodiscard]] std::optional<CtrlType> get_configured_mode() const;
 
     bool set_zero_position();
     bool set_timeout(float new_timeout);
-    bool set_uart_baudrate(uint32_t baudrate);
-    bool set_can_baudrate(uint32_t baudrate);
     void set_id(const uint8_t new_id) { id = new_id; }
     void set_speed_kp(const float value) { pid_speed.kp = value; }
     void set_speed_ki(const float value) { pid_speed.ki = value; }
@@ -124,6 +151,8 @@ public:
 
     void restore_parameters();
     bool store_parameters();
+    CommandResult read_parameter(Parameter parameter, uint32_t &value);
+    CommandResult write_parameter(Parameter parameter, uint32_t value);
 
 protected:
     static constexpr uint8_t VOLTAGE_ERROR_DEBOUNCE_COUNT = 50; // 1kHz检测，连续异常约50ms后触发
@@ -142,6 +171,17 @@ protected:
     Storage& storage;                // 存储器
 
 private:
+    static constexpr uint32_t NO_CONTROL_MODE = UINT32_MAX;
+    struct CommunicationParameters {
+        uint32_t uart_baudrate{115200};
+        uint32_t can_baudrate{DEFAULT_CAN_BAUDRATE};
+        uint8_t id{0};
+    } configured_communication;
+    uint32_t configured_mode{NO_CONTROL_MODE};
+
+    float *float_parameter(Parameter parameter);
+    void init_uart_baudrate(uint32_t baudrate);
+    void init_can_baudrate(uint32_t baudrate);
     void load_storage();
     bool load_record(uint32_t address, void *data, uint32_t size);
     bool store_record(uint32_t address, const void *data, uint32_t size);
