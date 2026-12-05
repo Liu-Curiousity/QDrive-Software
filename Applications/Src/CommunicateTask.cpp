@@ -36,6 +36,8 @@
 #include "queue.h"
 #include "task.h"
 
+#define INT12_MAX 2047
+
 using namespace std;
 
 static constexpr uint32_t MANAGEMENT_ID = 0x100;
@@ -98,6 +100,10 @@ static void write_u32(uint8_t *data, const uint32_t value) {
     write_u16(data + 2, value >> 16);
 }
 
+static int16_t decode_i12(const uint16_t raw) {
+    return max<int16_t>(static_cast<int16_t>(raw << 4) >> 4, -INT12_MAX);
+}
+
 static bool is_request_id(const uint32_t id) {
     const auto node_id = qd4310.get_id();
     return id == node_id || id == MANAGEMENT_ID + node_id;
@@ -107,28 +113,6 @@ static void enqueue_request(const uint16_t id, const PlugType plug, const uint8_
     RxPack request{.id = id, .plug = plug, .data = {}};
     copy_n(data, DATA_SIZE, request.data);
     xQueueSendToBackFromISR(xQueue1, &request, &task_woken);
-}
-
-static CmdType get_command(const RxPack& request) {
-    if (request.id < MANAGEMENT_ID) return CmdType::Control;
-
-    const auto command = static_cast<CmdType>(request.data[0]);
-    if (command == CmdType::ReadParameter || command == CmdType::WriteParameter) return command;
-
-    if (!all_of(request.data, request.data + DATA_SIZE - 1, [](uint8_t byte) { return byte == 0xFF; }))
-        return CmdType::Invalid;
-
-    const auto opcode = static_cast<CmdType>(request.data[DATA_SIZE - 1]);
-    if (opcode == CmdType::Calibrate || opcode == CmdType::StoreParameters ||
-        opcode == CmdType::RestoreParameters || opcode >= CmdType::Enable)
-        return opcode;
-    return CmdType::Invalid;
-}
-
-static constexpr int16_t MIT_SIGNED_MAX = 2047;
-
-static int16_t decode_i12(const uint16_t raw) {
-    return max<int16_t>(static_cast<int16_t>(raw << 4) >> 4, -MIT_SIGNED_MAX);
 }
 
 static bool set_control(const CtrlType mode, const uint8_t *data) {
@@ -156,7 +140,7 @@ static bool set_control(const CtrlType mode, const uint8_t *data) {
             );
         }
         case CtrlType::MitCtrl: {
-            const uint16_t position = static_cast<uint16_t>(data[0]) << 8 | data[1];
+            const int16_t position = static_cast<uint16_t>(data[0]) << 8 | data[1];
             const auto speed = decode_i12(static_cast<uint16_t>(data[2]) << 4 | data[3] >> 4);
             const auto kp = decode_i12(static_cast<uint16_t>(data[3] & 0x0F) << 8 | data[4]);
             const auto kd = decode_i12(static_cast<uint16_t>(data[5]) << 4 | data[6] >> 4);
@@ -165,10 +149,10 @@ static bool set_control(const CtrlType mode, const uint8_t *data) {
             return qd4310.ctrl(
                 mode,
                 position * (MAX_ANGLE / INT16_MAX),
-                speed * (MAX_SPEED / MIT_SIGNED_MAX),
-                kp * (MAX_KP / (MIT_SIGNED_MAX * FOC_TORQUE_CONSTANT)),
-                kd * (MAX_KD / (MIT_SIGNED_MAX * FOC_TORQUE_CONSTANT)),
-                torque * (MAX_TORQUE / (MIT_SIGNED_MAX * FOC_TORQUE_CONSTANT))
+                speed * (MAX_SPEED / INT12_MAX),
+                kp * (MAX_KP / (INT12_MAX * FOC_TORQUE_CONSTANT)),
+                kd * (MAX_KD / (INT12_MAX * FOC_TORQUE_CONSTANT)),
+                torque * (MAX_TORQUE / (INT12_MAX * FOC_TORQUE_CONSTANT))
             );
         }
         default:
@@ -236,77 +220,13 @@ static void send_feedback(const RxPack& request, const bool status) {
 }
 
 static void send_command_reply(const RxPack& request, const CmdType command, const CommandResult result,
-                               const uint16_t address = 0, const uint32_t value = 0) {
+                               const uint16_t address = 0xFFFF, const uint32_t value = 0xFFFFFFFF) {
     uint8_t data[DATA_SIZE];
     data[0] = static_cast<uint8_t>(command) | 0x80;
     data[1] = static_cast<uint8_t>(result);
     write_u16(data + 2, address);
     write_u32(data + 4, value);
     send_frame(request.id, request.plug, data, command == CmdType::Reboot);
-}
-
-static void handle_parameters(const RxPack& request, const CmdType command) {
-    const uint16_t address = read_u16(request.data + 2);
-    const auto parameter = static_cast<QD4310::Parameter>(address);
-    uint32_t value = 0;
-    CommandResult result;
-    if (command == CmdType::ReadParameter) {
-        result = qd4310.read_parameter(parameter, value);
-    } else {
-        const auto new_value = read_u32(request.data + 4);
-        result = qd4310.write_parameter(parameter, new_value);
-        if (result == CommandResult::Success || result == CommandResult::PendingRestart)
-            value = new_value;
-    }
-
-    send_command_reply(request, command, result, address, value);
-}
-
-static void handle_calibration(const RxPack& request) {
-    auto result = CommandResult::RequiresDisabled;
-    uint32_t detail = 0;
-    if (!qd4310.is_started()) {
-        const auto status = qd4310.calibrate();
-        xQueueReset(xQueue1);
-
-        if (status == CalibrationStatus::Success) result = CommandResult::Success;
-        else if (status == CalibrationStatus::OtherError) result = CommandResult::StorageError;
-        else {
-            result = CommandResult::OperationError;
-            detail = static_cast<uint32_t>(status);
-        }
-    }
-    send_command_reply(request, CmdType::Calibrate, result, 0, detail);
-}
-
-static void handle_management(const RxPack& request, const CmdType command) {
-    auto result = CommandResult::Success;
-    switch (command) {
-        case CmdType::StoreParameters:
-            if (qd4310.is_started()) result = CommandResult::RequiresDisabled;
-            else if (!qd4310.store_parameters()) result = CommandResult::StorageError;
-            break;
-        case CmdType::RestoreParameters:
-            qd4310.restore_parameters();
-            break;
-        case CmdType::Enable:
-            if (!qd4310.start()) result = CommandResult::OperationError;
-            break;
-        case CmdType::Disable:
-            if (!qd4310.stop()) result = CommandResult::OperationError;
-            break;
-        case CmdType::SetZeroPos:
-            if (qd4310.is_started()) result = CommandResult::RequiresDisabled;
-            else if (!qd4310.set_zero_position()) result = CommandResult::StorageError;
-            break;
-        case CmdType::Reboot:
-            break;
-        default:
-            return;
-    }
-    send_command_reply(request, command, result);
-    if (command == CmdType::Reboot)
-        NVIC_SystemReset();
 }
 
 static bool start_can_receive(FDCAN_HandleTypeDef *hfdcan) {
@@ -358,19 +278,59 @@ void StartCommunicateTask(void *argument) {
     RxPack request;
     while (true) {
         xQueueReceive(xQueue1, &request, portMAX_DELAY);
-        const auto command = get_command(request);
-        if (command == CmdType::Invalid) continue;
-
         qd4310.feed_timeout();
-        if (command == CmdType::Control) {
+
+        if (request.id == qd4310.get_id()) {
             const auto mode = qd4310.get_configured_mode();
             send_feedback(request, mode && set_control(*mode, request.data));
-        } else if (command == CmdType::ReadParameter || command == CmdType::WriteParameter) {
-            handle_parameters(request, command);
-        } else if (command == CmdType::Calibrate) {
-            handle_calibration(request);
-        } else {
-            handle_management(request, command);
+        } else if (request.id == qd4310.get_id() + MANAGEMENT_ID) {
+            const auto command = static_cast<CmdType>(request.data[0]);
+            auto result = CommandResult::Success;
+            uint16_t address = 0xFFFF;
+            uint32_t value = 0xFFFFFFFF;
+            if (command == CmdType::ReadParameter || command == CmdType::WriteParameter) {
+                address = read_u16(request.data + 2);
+                const auto parameter = static_cast<QD4310::Parameter>(address);
+                if (command == CmdType::ReadParameter) {
+                    result = qd4310.read_parameter(parameter, value);
+                } else {
+                    const auto new_value = read_u32(request.data + 4);
+                    result = qd4310.write_parameter(parameter, new_value);
+                    if (result == CommandResult::Success || result == CommandResult::PendingRestart)
+                        value = new_value;
+                }
+            } else if (command == CmdType::Calibrate) {
+                if (!qd4310.is_started()) {
+                    const auto status = qd4310.calibrate();
+                    xQueueReset(xQueue1);
+                    if (status == CalibrationStatus::Success) result = CommandResult::Success;
+                    else if (status == CalibrationStatus::OtherError) result = CommandResult::StorageError;
+                    else {
+                        result = CommandResult::OperationError;
+                        value = static_cast<uint32_t>(status);
+                    }
+                } else {
+                    result = CommandResult::RequiresDisabled;
+                }
+            } else if (command == CmdType::StoreParameters) {
+                if (qd4310.is_started()) result = CommandResult::RequiresDisabled;
+                else if (!qd4310.store_parameters()) result = CommandResult::StorageError;
+            } else if (command == CmdType::RestoreParameters) {
+                qd4310.restore_parameters();
+            } else if (command == CmdType::Enable) {
+                if (!qd4310.start()) result = CommandResult::OperationError;
+            } else if (command == CmdType::Disable) {
+                if (!qd4310.stop()) result = CommandResult::OperationError;
+            } else if (command == CmdType::SetZeroPos) {
+                if (qd4310.is_started()) result = CommandResult::RequiresDisabled;
+                else if (!qd4310.set_zero_position()) result = CommandResult::StorageError;
+            } else if (command == CmdType::Reboot) {
+                ;
+            } else {
+                continue;
+            }
+            send_command_reply(request, command, result, address, value);
+            if (command == CmdType::Reboot) { NVIC_SystemReset(); }
         }
     }
 }
