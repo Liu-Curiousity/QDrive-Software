@@ -112,7 +112,7 @@ void QD4310::anticogging_calibrate() {
 bool QD4310::ctrl(CtrlType ctrl_type, float value, float param1, float param2, float param3, float param4) {
     if (!is_started()) return false;
     if (error_code != NoError) return false;
-    if (ctrl_type == CtrlType::AngleCtrl) {
+    if (ctrl_type == CtrlType::AngleCtrl || ctrl_type == CtrlType::MitCtrl) {
         value = wrap(value + zero_pos);
     }
     QDriveExt::ctrl(ctrl_type, value, param1, param2, param3, param4);
