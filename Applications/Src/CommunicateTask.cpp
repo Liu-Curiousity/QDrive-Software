@@ -304,12 +304,11 @@ void StartCommunicateTask(void *argument) {
             uint32_t value = 0xFFFFFFFF;
             if (command == CmdType::ReadParameter || command == CmdType::WriteParameter) {
                 address = read_u16(request.data + 2);
-                const auto parameter = static_cast<QD4310::Parameter>(address);
                 if (command == CmdType::ReadParameter) {
-                    result = qd4310.read_parameter(parameter, value);
+                    result = qd4310.read_parameter(address, value);
                 } else {
                     value = read_u32(request.data + 4);
-                    result = qd4310.write_parameter(parameter, value);
+                    result = qd4310.write_parameter(address, value);
                 }
             } else if (command == CmdType::Calibrate) {
                 result = calibrate();

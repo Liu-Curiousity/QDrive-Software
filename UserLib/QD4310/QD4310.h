@@ -30,22 +30,6 @@
 
 class QD4310 : public QDriveExt {
 public:
-    enum class Parameter : uint16_t {
-        SpeedKp = 0x0001,
-        SpeedKi,
-        SpeedKd,
-        AngleKp,
-        AngleKi,
-        AngleKd,
-        SpeedLimit,
-        CurrentLimit,
-        Timeout,
-        NodeId,
-        CanBaudrate,
-        UartBaudrate,
-        ControlMode,
-    };
-
     enum class CommandResult : uint8_t {
         Success = 0x00,
         Failure = 0x01,
@@ -156,8 +140,8 @@ public:
 
     void restore_parameters();
     bool store_parameters();
-    CommandResult read_parameter(Parameter parameter, uint32_t& value);
-    CommandResult write_parameter(Parameter parameter, uint32_t value);
+    CommandResult read_parameter(uint16_t address, uint32_t& value);
+    CommandResult write_parameter(uint16_t address, uint32_t value);
 
 protected:
     static constexpr uint8_t VOLTAGE_ERROR_DEBOUNCE_COUNT = 50; // 1kHz检测，连续异常约50ms后触发
@@ -184,7 +168,8 @@ private:
 
     CtrlType configured_mode{CtrlType::CurrentCtrl};
 
-    float* float_parameter(Parameter parameter);
+    struct Parameter;
+    void* parameter_pointer(const Parameter& parameter);
     void init_uart_baudrate(uint32_t baudrate);
     void init_can_baudrate(uint32_t baudrate);
     void load_storage();

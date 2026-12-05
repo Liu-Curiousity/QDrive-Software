@@ -27,8 +27,10 @@
 #include "task.h"
 #include "task_public.h"
 #include <bit>
+#include <cfloat>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <numbers>
 #include "usart.h"
 
@@ -65,10 +67,68 @@ namespace {
         uint32_t can_baud_rate;
         uint32_t control_mode;
     };
+}
 
-    bool valid_uart_baudrate(const uint32_t baudrate) {
-        return baudrate >= 50'000 && baudrate <= 10'000'000;
-    }
+struct QD4310::Parameter {
+    enum class Field : uint16_t {
+        SpeedKp = 0x0001,
+        SpeedKi = 0x0002,
+        SpeedKd = 0x0003,
+        AngleKp = 0x0004,
+        AngleKi = 0x0005,
+        AngleKd = 0x0006,
+        SpeedLimit = 0x0007,
+        CurrentLimit = 0x0008,
+        Timeout = 0x0009,
+        NodeId = 0x000A,
+        CanBaudrate = 0x000B,
+        UartBaudrate = 0x000C,
+        ControlMode = 0x000D,
+        MotorKv = 0x000E,
+        PolePairs = 0x000F,
+        NominalVoltage = 0x0010,
+        PhaseInductance = 0x0011,
+        PhaseResistance = 0x0012,
+        TorqueConstant = 0x0013,
+    };
+
+    Field field;
+    bool writable;
+    float min;
+    float max;
+
+    static const Parameter* find(uint16_t address);
+};
+
+const QD4310::Parameter* QD4310::Parameter::find(const uint16_t address) {
+    static constexpr Parameter parameters[] = {
+        {Field::SpeedKp, true, -FLT_MAX, FLT_MAX},
+        {Field::SpeedKi, true, -FLT_MAX, FLT_MAX},
+        {Field::SpeedKd, true, -FLT_MAX, FLT_MAX},
+        {Field::AngleKp, true, -FLT_MAX, FLT_MAX},
+        {Field::AngleKi, true, -FLT_MAX, FLT_MAX},
+        {Field::AngleKd, true, -FLT_MAX, FLT_MAX},
+        {Field::SpeedLimit, true, 0, FLT_MAX},
+        {Field::CurrentLimit, true, 0, FLT_MAX},
+        {Field::Timeout, true, 0, FLT_MAX},
+        {Field::NodeId, true, 0, UINT8_MAX},
+        {Field::CanBaudrate, true, 10'000, 1'000'000},
+        {Field::UartBaudrate, true, 50'000, 10'000'000},
+        {Field::ControlMode, true, 0, static_cast<float>(CtrlType::MitCtrl)},
+        {Field::MotorKv, false, FOC_KV, FOC_KV},
+        {Field::PolePairs, false, FOC_POLE_PAIRS, FOC_POLE_PAIRS},
+        {Field::NominalVoltage, false, FOC_NOMINAL_VOLTAGE, FOC_NOMINAL_VOLTAGE},
+        {Field::PhaseInductance, false, FOC_PHASE_INDUCTANCE, FOC_PHASE_INDUCTANCE},
+        {Field::PhaseResistance, false, FOC_PHASE_RESISTANCE, FOC_PHASE_RESISTANCE},
+        {Field::TorqueConstant, false, FOC_TORQUE_CONSTANT, FOC_TORQUE_CONSTANT},
+    };
+    static_assert([] {
+        for (unsigned i = 0; i < size(parameters); ++i)
+            if (static_cast<uint16_t>(parameters[i].field) != i + 1) return false;
+        return true;
+    }());
+    const unsigned index = address - 1u;
+    return index < size(parameters) ? &parameters[index] : nullptr;
 }
 
 bool CAN_InitBaudRate(uint32_t baudrate);
@@ -100,7 +160,7 @@ bool QD4310::stop() {
 }
 
 auto QD4310::calibrate() -> CalibrationStatus {
-    if (error_code & VoltageError) return CalibrationStatus::VoltageError;          // 如果电压异常,则不能校准
+    if (error_code & VoltageError) return CalibrationStatus::VoltageError; // 如果电压异常,则不能校准
     if (error_code & ~(CalibrationError | TimeoutError)) return CalibrationStatus::EnvironmentError;
     const auto status = QDriveExt::calibrate();
     if (status == CalibrationStatus::Success) {
@@ -151,7 +211,7 @@ bool QD4310::set_zero_position() {
 }
 
 void QD4310::init_uart_baudrate(const uint32_t baudrate) {
-    if (!valid_uart_baudrate(baudrate) || baudrate == uart_baudrate) return;
+    if (baudrate == uart_baudrate) return;
     huart3.Init.BaudRate = baudrate;
     if (HAL_UART_Init(&huart3) != HAL_OK) {
         Error_Handler();
@@ -228,75 +288,69 @@ void QD4310::restore_parameters() {
     configured_mode = CtrlType::CurrentCtrl;
 }
 
-float *QD4310::float_parameter(const Parameter parameter) {
-    switch (parameter) {
-        case Parameter::SpeedKp: return &pid_speed.kp;
-        case Parameter::SpeedKi: return &pid_speed.ki;
-        case Parameter::SpeedKd: return &pid_speed.kd;
-        case Parameter::AngleKp: return &pid_angle.kp;
-        case Parameter::AngleKi: return &pid_angle.ki;
-        case Parameter::AngleKd: return &pid_angle.kd;
-        case Parameter::SpeedLimit: return &max_speed;
-        case Parameter::CurrentLimit: return &max_current;
-        case Parameter::Timeout: return &timeout;
+void* QD4310::parameter_pointer(const Parameter& parameter) {
+    switch (parameter.field) {
+        case Parameter::Field::SpeedKp: return &pid_speed.kp;
+        case Parameter::Field::SpeedKi: return &pid_speed.ki;
+        case Parameter::Field::SpeedKd: return &pid_speed.kd;
+        case Parameter::Field::AngleKp: return &pid_angle.kp;
+        case Parameter::Field::AngleKi: return &pid_angle.ki;
+        case Parameter::Field::AngleKd: return &pid_angle.kd;
+        case Parameter::Field::SpeedLimit: return &max_speed;
+        case Parameter::Field::CurrentLimit: return &max_current;
+        case Parameter::Field::Timeout: return &timeout;
+        case Parameter::Field::NodeId: return &configured_communication.id;
+        case Parameter::Field::CanBaudrate: return &configured_communication.can_baudrate;
+        case Parameter::Field::UartBaudrate: return &configured_communication.uart_baudrate;
+        case Parameter::Field::ControlMode: return &configured_mode;
         default: return nullptr;
     }
 }
 
-auto QD4310::read_parameter(const Parameter parameter, uint32_t &value) -> CommandResult {
-    if (const auto *setting = float_parameter(parameter)) {
-        value = bit_cast<uint32_t>(*setting);
+auto QD4310::read_parameter(const uint16_t address, uint32_t& value) -> CommandResult {
+    const auto *parameter = Parameter::find(address);
+    if (!parameter) return CommandResult::UnknownParameter;
+
+    using Field = Parameter::Field;
+    const auto field = parameter->field;
+    if (!parameter->writable) {
+        if (field == Field::PolePairs || field == Field::NominalVoltage)
+            value = static_cast<uint32_t>(parameter->min);
+        else
+            value = bit_cast<uint32_t>(parameter->min);
         return CommandResult::Success;
     }
 
-    switch (parameter) {
-        case Parameter::NodeId:
-            value = configured_communication.id;
-            break;
-        case Parameter::CanBaudrate:
-            value = configured_communication.can_baudrate;
-            break;
-        case Parameter::UartBaudrate:
-            value = configured_communication.uart_baudrate;
-            break;
-        case Parameter::ControlMode:
-            value = static_cast<uint32_t>(configured_mode);
-            break;
-        default:
-            return CommandResult::UnknownParameter;
-    }
+    const void *setting = parameter_pointer(*parameter);
+    if (field <= Field::Timeout) value = bit_cast<uint32_t>(*static_cast<const float*>(setting));
+    else if (field == Field::NodeId) value = *static_cast<const uint8_t*>(setting);
+    else if (field == Field::ControlMode) value = static_cast<uint32_t>(*static_cast<const CtrlType*>(setting));
+    else value = *static_cast<const uint32_t*>(setting);
     return CommandResult::Success;
 }
 
-auto QD4310::write_parameter(const Parameter parameter, uint32_t value) -> CommandResult {
-    if (auto *setting = float_parameter(parameter)) {
-        const float number = bit_cast<float>(value);
-        if (!isfinite(number) || (parameter >= Parameter::SpeedLimit && number < 0))
-            return CommandResult::InvalidValue;
-        irqMutex mutex;
-        *setting = number;
-        return CommandResult::Success;
-    }
+auto QD4310::write_parameter(const uint16_t address, uint32_t value) -> CommandResult {
+    const auto *parameter = Parameter::find(address);
+    if (!parameter) return CommandResult::UnknownParameter;
+    if (!parameter->writable) return CommandResult::ReadOnly;
 
-    switch (parameter) {
-        case Parameter::NodeId:
-            if (value > UINT8_MAX) return CommandResult::InvalidValue;
-            configured_communication.id = value;
-            break;
-        case Parameter::CanBaudrate:
-            if (!CAN_IsBaudRateValid(value)) return CommandResult::InvalidValue;
-            configured_communication.can_baudrate = value;
-            break;
-        case Parameter::UartBaudrate:
-            if (!valid_uart_baudrate(value)) return CommandResult::InvalidValue;
-            configured_communication.uart_baudrate = value;
-            break;
-        case Parameter::ControlMode:
-            if (value > static_cast<uint32_t>(CtrlType::MitCtrl)) return CommandResult::InvalidValue;
-            configured_mode = static_cast<CtrlType>(value);
-            break;
-        default:
-            return CommandResult::UnknownParameter;
+    using Field = Parameter::Field;
+    const auto field = parameter->field;
+    const bool is_float = field <= Field::Timeout;
+    const float number = is_float ? bit_cast<float>(value) : static_cast<float>(value);
+    if (number < parameter->min || number > parameter->max) return CommandResult::InvalidValue;
+    if (field == Field::CanBaudrate && !CAN_IsBaudRateValid(value)) return CommandResult::InvalidValue;
+
+    void *setting = parameter_pointer(*parameter);
+    if (is_float) {
+        irqMutex mutex;
+        *static_cast<float*>(setting) = number;
+    } else if (field == Field::NodeId) {
+        *static_cast<uint8_t*>(setting) = value;
+    } else if (field == Field::ControlMode) {
+        *static_cast<CtrlType*>(setting) = static_cast<CtrlType>(value);
+    } else {
+        *static_cast<uint32_t*>(setting) = value;
     }
     return CommandResult::Success;
 }
