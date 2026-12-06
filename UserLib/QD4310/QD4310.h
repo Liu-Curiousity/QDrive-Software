@@ -100,13 +100,13 @@ private:
 
     static constexpr uint8_t VOLTAGE_ERROR_DEBOUNCE_COUNT = 50; // 1kHz检测，连续异常约50ms后触发
 
-    uint8_t id{};                    // 电机ID
-    float zero_pos{0.0f};            // 位置零点, 单位rad
-    float timeout{0.0f};             // 超时时间, 单位s
-    float timeout_time{0.0f};        // 超时计时器, 单位s
-    float undervoltage_threshold{FOC_DEFAULT_UNDERVOLTAGE};
-    float overvoltage_threshold{FOC_DEFAULT_OVERVOLTAGE};
-    uint16_t voltage_error_count{0}; // 连续电压异常次数，正常时清零
+    uint8_t id{};                          // 电机ID
+    float zero_pos{0.0f};                  // 位置零点, 单位rad
+    float timeout{0.0f};                   // 超时时间, 单位s
+    float timeout_time{0.0f};              // 超时计时器, 单位s
+    float uvc_threshold{FOC_UNDERVOLTAGE}; // 欠压阈值, 单位V
+    float ovc_threshold{FOC_OVERVOLTAGE};  // 过压阈值, 单位V
+    uint16_t voltage_error_count{0};       // 连续电压异常次数，正常时清零
 };
 
 #endif //FOC_QD4310_QD4310_H

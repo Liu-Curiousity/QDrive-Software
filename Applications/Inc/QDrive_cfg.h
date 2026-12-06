@@ -13,60 +13,53 @@
  * @copyright   (c) 2026 QDrive
  * */
 
-#ifndef FOC_CONFIG_H
-#define FOC_CONFIG_H
-
-#ifdef __cplusplus
+#pragma once
 
 #include <cstdint>
 #include "sys_public.h"
 
-inline constexpr const char *FOC_HARDWARE_VERSIONS[] = {
-    "unknown",
-    "4310_6.1.0",
-    "4310_6.2.1",
-    "4310_6.2.2"
+inline constexpr uint32_t FOC_HARDWARE_VERSIONS[] = {
+    0x0000'00'00,
+    0x0006'01'00,
+    0x0006'02'01,
+    0x0006'02'02
 };
-inline const char *FOC_HARDWARE_VERSION = FOC_HARDWARE_VERSIONS[0]; // 硬件版本
+inline uint32_t FOC_HARDWARE_VERSION = FOC_HARDWARE_VERSIONS[0]; // 硬件版本
 
 /*==========================环境配置==========================*/
-#define QDRIVE_DELAY_MS(ms)         delay_ms(ms)    // 延时函数,单位ms
-#define QDRIVE_IRQ_MUTEX            irqMutex        // 中断锁
+inline auto QDRIVE_DELAY_MS(const uint32_t ms) {
+    return delay_ms(ms);
+}
 
-extern "C" {
-#endif
+using QDRIVE_IRQ_MUTEX = irqMutex;
 
-#define FOC_SOFTWARE_VERSION "6.4.1"  // 软件版本
+inline constexpr uint32_t FOC_SOFTWARE_VERSION   = 0x0006'05'00u;   // 软件版本
+inline constexpr uint32_t FOC_BOOTLOADER_VERSION = 0x0000'00'00u;   // Bootloader版本
+inline constexpr uint32_t FOC_PRODUCT_ID         = 4310u;           // 产品ID
 
 /*==========================电机参数==========================*/
-#define FOC_KV                      33.0f   // KV值,单位rpm/V
-#define FOC_POLE_PAIRS              14.0f   // 极对数
-#define FOC_NOMINAL_VOLTAGE         24.0f   // 额定电压,单位V
-#define FOC_PHASE_INDUCTANCE        4.74f   // 相电感,单位mH
-#define FOC_PHASE_RESISTANCE        10.9f   // 相电阻,单位Ω
-#define FOC_TORQUE_CONSTANT         0.27f   // 转矩常数,单位Nm/A
-#define FOC_GEAR_RATIO              1.0f    // 电机转数与输出转数之比
+inline constexpr float FOC_KV                 = 33.0f;  // KV值,单位rpm/V
+inline constexpr uint32_t FOC_POLE_PAIRS      = 14;     // 极对数
+inline constexpr float FOC_INERTIA            = 202.0f; // 转动惯量,单位g·cm²
+inline constexpr float FOC_PHASE_INDUCTANCE   = 4.74f;  // 相电感,单位mH
+inline constexpr float FOC_PHASE_RESISTANCE   = 10.9f;  // 相电阻,单位Ω
+inline constexpr float FOC_TORQUE_CONSTANT    = 0.27f;  // 转矩常数,单位Nm/A
+inline constexpr float FOC_GEAR_RATIO         = 1.0f;   // 电机转数与输出转数之比
 
 /*=========================驱动板参数==========================*/
-#define FOC_MAX_CURRENT             1.65f   // 最大电流,单位A
-#define FOC_DEFAULT_UNDERVOLTAGE    6.0f    // 默认欠压阈值,单位V
-#define FOC_DEFAULT_OVERVOLTAGE     27.0f   // 默认过压阈值,单位V
+inline constexpr float FOC_MAX_CURRENT  = 1.65f;    // 最大电流,单位A
+inline constexpr float FOC_UNDERVOLTAGE = 6.0f;     // 默认欠压阈值,单位V
+inline constexpr float FOC_OVERVOLTAGE  = 27.0f;    // 默认过压阈值,单位V
 
 /*==========================配置参数==========================*/
-#define FOC_MAX_SPEED               100.0f  // 最大转速,单位rad/s
+inline constexpr float FOC_MAX_SPEED  = 100.0f;     // 最大转速,单位rad/s
 
-#define FOC_CURRENT_KP              8.7f
-#define FOC_CURRENT_KI              17000.0f
-#define FOC_CURRENT_KD              0.0f
-#define FOC_SPEED_KP                0.029f
-#define FOC_SPEED_KI                3.7f
-#define FOC_SPEED_KD                0.0f
-#define FOC_ANGLE_KP                100.0f
-#define FOC_ANGLE_KI                0.0f
-#define FOC_ANGLE_KD                0.0f
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif //FOC_CONFIG_H
+inline constexpr float FOC_CURRENT_KP = 8.7f;
+inline constexpr float FOC_CURRENT_KI = 17000.0f;
+inline constexpr float FOC_CURRENT_KD = 0.0f;
+inline constexpr float FOC_SPEED_KP   = 0.029f;
+inline constexpr float FOC_SPEED_KI   = 3.7f;
+inline constexpr float FOC_SPEED_KD   = 0.0f;
+inline constexpr float FOC_ANGLE_KP   = 100.0f;
+inline constexpr float FOC_ANGLE_KI   = 0.0f;
+inline constexpr float FOC_ANGLE_KD   = 0.0f;
