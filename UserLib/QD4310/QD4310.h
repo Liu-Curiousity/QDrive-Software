@@ -25,6 +25,7 @@
 #define FOC_QD4310_QD4310_H
 
 #include "QDriveExt.h"
+#include "QDrive_cfg.h"
 
 class QD4310 : public QDriveExt {
 public:
@@ -103,6 +104,8 @@ private:
     float zero_pos{0.0f};            // 位置零点, 单位rad
     float timeout{0.0f};             // 超时时间, 单位s
     float timeout_time{0.0f};        // 超时计时器, 单位s
+    float undervoltage_threshold{FOC_DEFAULT_UNDERVOLTAGE};
+    float overvoltage_threshold{FOC_DEFAULT_OVERVOLTAGE};
     uint16_t voltage_error_count{0}; // 连续电压异常次数，正常时清零
 };
 

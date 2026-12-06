@@ -66,7 +66,8 @@ auto QD4310::error_detect() -> ErrorCode {
     } else {
         error_code = static_cast<ErrorCode>(error_code & ~TimeoutError);
     }
-    if (get_voltage() < FOC_ABSOLUTE_MIN_VOLTAGE || get_voltage() > FOC_ABSOLUTE_MAX_VOLTAGE) {
+    const float voltage = get_voltage();
+    if (voltage < undervoltage_threshold || voltage > overvoltage_threshold) {
         if (voltage_error_count < VOLTAGE_ERROR_DEBOUNCE_COUNT) {
             ++voltage_error_count;
         }

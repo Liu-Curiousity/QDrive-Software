@@ -45,11 +45,12 @@ extern "C" {
 #define FOC_PHASE_INDUCTANCE        4.74f   // 相电感,单位mH
 #define FOC_PHASE_RESISTANCE        10.9f   // 相电阻,单位Ω
 #define FOC_TORQUE_CONSTANT         0.27f   // 转矩常数,单位Nm/A
+#define FOC_GEAR_RATIO              1.0f    // 电机转数与输出转数之比
 
 /*=========================驱动板参数==========================*/
 #define FOC_MAX_CURRENT             1.65f   // 最大电流,单位A
-#define FOC_ABSOLUTE_MIN_VOLTAGE    6.0f    // 绝对最小电压,单位V
-#define FOC_ABSOLUTE_MAX_VOLTAGE    27.0f   // 绝对最大电压,单位V
+#define FOC_DEFAULT_UNDERVOLTAGE    6.0f    // 默认欠压阈值,单位V
+#define FOC_DEFAULT_OVERVOLTAGE     27.0f   // 默认过压阈值,单位V
 
 /*==========================配置参数==========================*/
 #define FOC_MAX_SPEED               100.0f  // 最大转速,单位rad/s

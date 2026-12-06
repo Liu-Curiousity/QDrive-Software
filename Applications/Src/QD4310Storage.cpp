@@ -24,6 +24,7 @@ namespace {
         NodeId, CanBaudrate, UartBaudrate, ControlMode,
         AngleRange, SpeedRange, TorqueRange,
         AccelerationRange, KpRange, KdRange,
+        UVPThreshold, OVPThreshold, GearRatio,
         MotorKv, PolePairs, NominalVoltage,
         PhaseInductance, PhaseResistance, TorqueConstant,
     };
@@ -101,6 +102,9 @@ struct QD4310Storage::ParameterTable {
         {AccelerationRange, Encoding::Float32,  []{return config.AMAX;},                    [](const float value){config.AMAX = value;},                    2500.0f,                1e-6f,      1e6f},
         {KpRange,           Encoding::Float32,  []{return config.KPMAX;},                   [](const float value){config.KPMAX = value;},                   2.5f,                   1e-6f,      1e6f},
         {KdRange,           Encoding::Float32,  []{return config.KDMAX;},                   [](const float value){config.KDMAX = value;},                   0.5f,                   1e-6f,      1e6f},
+        {UVPThreshold,      Encoding::Float32,  []{return qd4310.undervoltage_threshold;},  [](const float value){qd4310.undervoltage_threshold = value;},  FOC_DEFAULT_UNDERVOLTAGE, 0,        100},
+        {OVPThreshold,      Encoding::Float32,  []{return qd4310.overvoltage_threshold;},   [](const float value){qd4310.overvoltage_threshold = value;},   FOC_DEFAULT_OVERVOLTAGE,  0,        100},
+        {GearRatio,         Encoding::Float32,  []{return FOC_GEAR_RATIO;},                 nullptr,                                                                 FOC_GEAR_RATIO,         0,          0},
         {MotorKv,           Encoding::Float32,  []{return FOC_KV;},                         nullptr,                                                                 FOC_KV,                 0,          0},
         {PolePairs,         Encoding::Uint32,   []{return FOC_POLE_PAIRS;},                 nullptr,                                                                 FOC_POLE_PAIRS,         0,          0},
         {NominalVoltage,    Encoding::Float32,  []{return FOC_NOMINAL_VOLTAGE;},            nullptr,                                                                 FOC_NOMINAL_VOLTAGE,    0,          0},
