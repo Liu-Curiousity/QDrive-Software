@@ -29,6 +29,7 @@
 #include "fdcan.h"
 #include "usart.h"
 #include "QD4310.h"
+#include "QD4310Storage.h"
 
 #include "usb_device.h"
 #include "FreeRTOS.h"
@@ -36,18 +37,31 @@
 #include "queue.h"
 #include "task.h"
 
-#define INT12_MAX 2047
-
 using namespace std;
 
+static constexpr int16_t INT12_MAX = 2047;
 static constexpr uint32_t MANAGEMENT_ID = 0x100;
 static constexpr uint8_t DATA_SIZE = 8;
 static constexpr uint8_t UART_ID_SIZE = 2;
 static constexpr uint8_t UART_OVERHEAD = UART_ID_SIZE + 1;
 
 using CtrlType = QD4310::CtrlType;
-using CommandResult = QD4310::CommandResult;
 using CalibrationStatus = QD4310::CalibrationStatus;
+
+enum class CommandResult : uint8_t {
+    Success = 0x00,
+    UnknownParameter = static_cast<uint8_t>(QD4310Storage::ParameterResult::UnknownParameter),
+    InvalidValue = static_cast<uint8_t>(QD4310Storage::ParameterResult::InvalidValue),
+    ReadOnly = static_cast<uint8_t>(QD4310Storage::ParameterResult::ReadOnly),
+    RequiresDisabled = 0x05,
+    StorageError = 0x06,
+    OperationError = 0x07,
+    CalibrationEnvironmentError = 0x11,
+    CalibrationVoltageError = 0x12,
+    CalibrationCurrentSensorError = 0x13,
+    CalibrationDriverError = 0x14,
+    CalibrationEncoderError = 0x15,
+};
 
 enum class PlugType : uint8_t {
     CAN,
@@ -103,9 +117,18 @@ static int16_t decode_i12(const uint16_t raw) {
     return static_cast<int16_t>(raw << 4) >> 4;
 }
 
+struct CanTiming {
+    uint32_t clock = HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_FDCAN);
+    uint32_t time_quanta = 1 + hfdcan1.Init.NominalTimeSeg1 + hfdcan1.Init.NominalTimeSeg2;
+
+    [[nodiscard]] uint32_t prescaler(const uint32_t baudrate) const {
+        const uint32_t value = baudrate ? clock / time_quanta / baudrate : 0;
+        return IS_FDCAN_NOMINAL_PRESCALER(value) ? value : 0;
+    }
+};
+
 static bool is_request_id(const uint32_t id) {
-    const auto node_id = qd4310.get_id();
-    return id == node_id || id == MANAGEMENT_ID + node_id;
+    return id == qd4310.get_id() || id == MANAGEMENT_ID + qd4310.get_id();
 }
 
 static void enqueue_request(const uint16_t id, const PlugType plug, const uint8_t *data, BaseType_t& task_woken) {
@@ -115,30 +138,27 @@ static void enqueue_request(const uint16_t id, const PlugType plug, const uint8_
 }
 
 static bool set_control(const CtrlType mode, const uint8_t *data) {
-    const auto& ranges = qd4310.get_control_ranges();
     switch (mode) {
-        case CtrlType::CurrentCtrl: {
+        case CtrlType::CurrentCtrl:
             return qd4310.ctrl(
                 mode,
-                read_16(data) * (ranges.torque / (INT16_MAX * FOC_TORQUE_CONSTANT))
+                read_16(data) * (config.TMAX / (INT16_MAX * FOC_TORQUE_CONSTANT))
             );
-        }
         case CtrlType::SpeedCtrl:
         case CtrlType::LowSpeedCtrl:
             return qd4310.ctrl(
                 mode,
-                read_16(data) * (ranges.speed / INT16_MAX),
-                read_16(data + 2) * (ranges.acceleration / INT16_MAX)
+                read_16(data) * (config.VMAX / INT16_MAX),
+                read_16(data + 2) * (config.AMAX / INT16_MAX)
             );
         case CtrlType::AngleCtrl:
-        case CtrlType::StepAngleCtrl: {
+        case CtrlType::StepAngleCtrl:
             return qd4310.ctrl(
                 mode,
-                read_16(data) * (ranges.angle / INT16_MAX),
-                read_16(data + 2) * (ranges.speed / INT16_MAX),
-                read_16(data + 4) * (ranges.acceleration / INT16_MAX)
+                read_16(data) * (config.PMAX / INT16_MAX),
+                read_16(data + 2) * (config.VMAX / INT16_MAX),
+                read_16(data + 4) * (config.AMAX / INT16_MAX)
             );
-        }
         case CtrlType::MitCtrl: {
             const auto position = read_16(data);
             const auto speed = decode_i12(read_u16(data + 2));
@@ -148,11 +168,11 @@ static bool set_control(const CtrlType mode, const uint8_t *data) {
 
             return qd4310.ctrl(
                 mode,
-                position * (ranges.angle / INT16_MAX),
-                speed * (ranges.speed / INT12_MAX),
-                kp * (ranges.kp / (INT12_MAX * FOC_TORQUE_CONSTANT)),
-                kd * (ranges.kd / (INT12_MAX * FOC_TORQUE_CONSTANT)),
-                torque * (ranges.torque / (INT12_MAX * FOC_TORQUE_CONSTANT))
+                position * (config.PMAX / INT16_MAX),
+                speed * (config.VMAX / INT12_MAX),
+                kp * (config.KPMAX / (INT12_MAX * FOC_TORQUE_CONSTANT)),
+                kd * (config.KDMAX / (INT12_MAX * FOC_TORQUE_CONSTANT)),
+                torque * (config.TMAX / (INT12_MAX * FOC_TORQUE_CONSTANT))
             );
         }
         default:
@@ -210,10 +230,9 @@ static void send_feedback(const RxPack& request, const bool status) {
     uint8_t data[DATA_SIZE];
     data[0] = qd4310.is_started() | status << 1 | static_cast<uint8_t>(qd4310.get_ctrl_type()) << 4;
     data[1] = qd4310.error_code;
-    const auto& ranges = qd4310.get_control_ranges();
-    const float torque = clamp(qd4310.get_current() * (FOC_TORQUE_CONSTANT / ranges.torque), -1.0f, 1.0f);
-    const float speed = clamp(qd4310.get_speed() / ranges.speed, -1.0f, 1.0f);
-    const float angle = clamp(qd4310.get_angle() / ranges.angle, -1.0f, 1.0f);
+    const float torque = clamp(qd4310.get_current() * (FOC_TORQUE_CONSTANT / config.TMAX), -1.0f, 1.0f);
+    const float speed = clamp(qd4310.get_speed() / config.VMAX, -1.0f, 1.0f);
+    const float angle = clamp(qd4310.get_angle() / config.PMAX, -1.0f, 1.0f);
     write_u16(data + 2, static_cast<int16_t>(angle * INT16_MAX));
     write_u16(data + 4, static_cast<int16_t>(speed * INT16_MAX));
     write_u16(data + 6, static_cast<int16_t>(torque * INT16_MAX));
@@ -232,7 +251,9 @@ static void send_command_reply(const RxPack& request, const CmdType command, con
 
 static CommandResult calibrate() {
     if (qd4310.is_started()) return CommandResult::RequiresDisabled;
-    const auto status = qd4310.calibrate();
+    auto status = qd4310.calibrate();
+    if (status == CalibrationStatus::Success && !QD4310Storage::store_calibration(qd4310))
+        status = CalibrationStatus::OtherError;
     xQueueReset(xQueue1);
     switch (status) {
         case CalibrationStatus::Success: return CommandResult::Success;
@@ -283,10 +304,24 @@ void StartCommunicateTask(void *argument) {
     // 1.等待foc启动
     while (!qd4310.is_enabled())
         delay(10);
+    // 2.应用ID
+    qd4310.set_id(config.id);
     // 2.初始化CAN并开启CAN接收
+    const CanTiming timing;
+    const auto initial_prescaler = hfdcan1.Init.NominalPrescaler;
+    auto prescaler = timing.prescaler(config.can_baudrate);
+    if (prescaler && prescaler != initial_prescaler) {
+        hfdcan1.Init.NominalPrescaler = prescaler;
+        if (HAL_FDCAN_Init(&hfdcan1) != HAL_OK) prescaler = 0;
+    }
+    if (!prescaler) config.can_baudrate = timing.clock / timing.time_quanta / initial_prescaler;
     config_can_filter(&hfdcan1);
     start_can_receive(&hfdcan1);
     // 3.开启UART接收
+    if (config.uart_baudrate != huart3.Init.BaudRate) {
+        huart3.Init.BaudRate = config.uart_baudrate;
+        if (HAL_UART_Init(&huart3) != HAL_OK) Error_Handler();
+    }
     start_uart_receive(&huart3);
     // 4.启动USB-CDC
     disconnect_usb(); //USB重枚举
@@ -298,69 +333,45 @@ void StartCommunicateTask(void *argument) {
         qd4310.feed_timeout(); // TODO:timeout_error总会被清除
 
         if (request.id == qd4310.get_id()) {
-            send_feedback(request, set_control(qd4310.get_configured_mode(), request.data));
-        } else if (request.id == qd4310.get_id() + MANAGEMENT_ID) {
-            const auto command = static_cast<CmdType>(request.data[0]);
-            auto result = CommandResult::Success;
-            uint16_t address = 0xFFFF;
-            uint32_t value = 0xFFFFFFFF;
-            if (command == CmdType::ReadParameter || command == CmdType::WriteParameter) {
-                address = read_u16(request.data + 2);
-                if (command == CmdType::ReadParameter) {
-                    result = qd4310.read_parameter(address, value);
-                } else {
-                    value = read_u32(request.data + 4);
-                    result = qd4310.write_parameter(address, value);
-                }
-            } else if (command == CmdType::Calibrate) {
-                result = calibrate();
-            } else if (command == CmdType::StoreParameters) {
-                if (qd4310.is_started()) result = CommandResult::RequiresDisabled;
-                else if (!qd4310.store_parameters()) result = CommandResult::StorageError;
-            } else if (command == CmdType::RestoreParameters) {
-                qd4310.restore_parameters();
-            } else if (command == CmdType::ClearErrors) {
-                qd4310.clear_errors();
-            } else if (command == CmdType::Enable) {
-                if (!qd4310.start()) result = CommandResult::OperationError;
-            } else if (command == CmdType::Disable) {
-                if (!qd4310.stop()) result = CommandResult::OperationError;
-            } else if (command == CmdType::SetZeroPos) {
-                if (qd4310.is_started()) result = CommandResult::RequiresDisabled;
-                else if (!qd4310.set_zero_position()) result = CommandResult::StorageError;
-            } else if (command == CmdType::Reboot) {
-                ;
-            } else {
-                continue;
-            }
-            send_command_reply(request, command, result, address, value);
-            if (command == CmdType::Reboot) { NVIC_SystemReset(); }
+            send_feedback(request, set_control(config.mode, request.data));
+            continue;
         }
+
+        const auto command = static_cast<CmdType>(request.data[0]);
+        auto result = CommandResult::Success;
+        uint16_t address = 0xFFFF;
+        uint32_t value = 0xFFFFFFFF;
+        if (command == CmdType::ReadParameter) {
+            address = read_u16(request.data + 2);
+            result = static_cast<CommandResult>(QD4310Storage::read_parameter(address, value));
+        } else if (command == CmdType::WriteParameter) {
+            address = read_u16(request.data + 2);
+            value = read_u32(request.data + 4);
+            result = static_cast<CommandResult>(QD4310Storage::write_parameter(address, value));
+        } else if (command == CmdType::Calibrate) {
+            result = calibrate();
+        } else if (command == CmdType::StoreParameters) {
+            if (qd4310.is_started()) result = CommandResult::RequiresDisabled;
+            else if (!QD4310Storage::store_parameters())
+                result = CommandResult::StorageError;
+        } else if (command == CmdType::RestoreParameters) {
+            QD4310Storage::restore_parameters();
+        } else if (command == CmdType::ClearErrors) {
+            qd4310.clear_errors();
+        } else if (command == CmdType::Enable) {
+            if (!qd4310.start()) result = CommandResult::OperationError;
+        } else if (command == CmdType::Disable) {
+            if (!qd4310.stop()) result = CommandResult::OperationError;
+        } else if (command == CmdType::SetZeroPos) {
+            if (!qd4310.set_zero_position()) result = CommandResult::RequiresDisabled;
+            else if (!QD4310Storage::store_zero_position(qd4310)) result = CommandResult::StorageError;
+        } else if (command != CmdType::Reboot) {
+            continue;
+        }
+        send_command_reply(request, command, result, address, value);
+        if (command == CmdType::Reboot)
+            NVIC_SystemReset();
     }
-}
-
-/**
- * @brief 设置CAN波特率
- * */
-static uint32_t can_baudrate_prescaler(const uint32_t baudrate) {
-    if (baudrate < 10'000 || baudrate > 1'000'000) return 0;
-    const auto& init = hfdcan1.Init;
-    const uint32_t clock = HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_FDCAN);
-    const uint32_t bit_clock = baudrate * (1 + init.NominalTimeSeg1 + init.NominalTimeSeg2);
-    const uint32_t prescaler = clock / bit_clock;
-    return IS_FDCAN_NOMINAL_PRESCALER(prescaler) && clock % bit_clock == 0 ? prescaler : 0;
-}
-
-bool CAN_IsBaudRateValid(const uint32_t baudrate) {
-    return can_baudrate_prescaler(baudrate) != 0;
-}
-
-bool CAN_InitBaudRate(const uint32_t baudrate) {
-    const auto prescaler = can_baudrate_prescaler(baudrate);
-    if (!prescaler) return false;
-
-    hfdcan1.Init.NominalPrescaler = prescaler;
-    return HAL_FDCAN_Init(&hfdcan1) == HAL_OK;
 }
 
 /**

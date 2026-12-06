@@ -26,10 +26,10 @@
 #include "cmsis_os2.h"
 #include "Encoder_MT6826S.h"
 #include "BLDC_Driver_DRV8300.h"
-#include "Storage_EmbeddedFlash.h"
 #include "CurrentSensor_Embed.h"
 #include "filters.h"
 #include "QD4310.h"
+#include "QD4310Storage.h"
 
 static BLDC_Driver_DRV8300 bldc_driver(&htim1, 2125);
 static Encoder_MT6826S bldc_encoder(SPI1_CSn_GPIO_Port, SPI1_CSn_Pin, &hspi1);
@@ -41,7 +41,7 @@ static LowPassFilter_2_Order SpeedFilter(0.00005f, 300);     // 20kHz
 
 QD4310 qd4310(FOC_POLE_PAIRS, 5000, 20000,
               CurrentQFilter, CurrentDFilter, SpeedFilter,
-              bldc_driver, bldc_encoder, storage, current_sensor,
+              bldc_driver, bldc_encoder, current_sensor,
               PID(PID::delta_type,
                   FOC_CURRENT_KP,
                   FOC_CURRENT_KI,
@@ -83,6 +83,7 @@ QDrive& qdrive = *reinterpret_cast<QDrive *>(&qd4310);
 void StartFOCTask(void *argument) {
     HAL_TIM_Base_Start_IT(&htim6);            // 开启速度环位置环中断控制
     HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_4); //开启PWM输出,用于触发ADC采样
+    QD4310Storage::load_parameters();
     qd4310.init();                            // 初始化FOC
     qd4310.enable();                          // 使能FOC
     while (true) {

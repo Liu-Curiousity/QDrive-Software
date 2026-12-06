@@ -48,7 +48,7 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
         # Add user defined library search paths
 )
 
-file(GLOB_RECURSE APPLICATION_SOURCES "./Applications/*.c" "./Applications/*.cpp")
+file(GLOB_RECURSE APPLICATION_SOURCES CONFIGURE_DEPENDS "./Applications/*.c" "./Applications/*.cpp")
 file(GLOB_RECURSE BSP_SOURCES "./BSP/*.c" "./BSP/*.cpp")
 
 # Add sources to executable

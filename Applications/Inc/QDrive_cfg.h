@@ -40,8 +40,8 @@ extern "C" {
 
 /*==========================电机参数==========================*/
 #define FOC_KV                      33.0f   // KV值,单位rpm/V
-#define FOC_POLE_PAIRS              14      // 极对数
-#define FOC_NOMINAL_VOLTAGE         24      // 额定电压,单位V
+#define FOC_POLE_PAIRS              14.0f   // 极对数
+#define FOC_NOMINAL_VOLTAGE         24.0f   // 额定电压,单位V
 #define FOC_PHASE_INDUCTANCE        4.74f   // 相电感,单位mH
 #define FOC_PHASE_RESISTANCE        10.9f   // 相电阻,单位Ω
 #define FOC_TORQUE_CONSTANT         0.27f   // 转矩常数,单位Nm/A
@@ -63,14 +63,6 @@ extern "C" {
 #define FOC_ANGLE_KP                100.0f
 #define FOC_ANGLE_KI                0.0f
 #define FOC_ANGLE_KD                0.0f
-
-/*=========================通信参数==========================*/
-#define MAX_ANGLE                   ((float)M_PI)       // rad
-#define MAX_SPEED                   100.0f              // rad/s
-#define MAX_TORQUE                  0.45f               // Nm
-#define MAX_ACCEL                   2500.0f             // rad/(s^2)
-#define MAX_KP                      2.5f                // Nm/rad
-#define MAX_KD                      0.5f                // Nm/(rad/s)
 
 #ifdef __cplusplus
 }
