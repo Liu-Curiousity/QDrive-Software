@@ -382,9 +382,7 @@ void StartCommunicateTask(void *argument) {
         } else if (command == CmdType::SetZeroPos) {
             if (!qd4310.set_zero_position()) result = CommandResult::RequiresDisabled;
             else if (!QD4310Storage::store_zero_position(qd4310)) result = CommandResult::StorageError;
-        } else if (command != CmdType::Reboot) {
-            continue;
-        }
+        } else if (command != CmdType::Reboot) {}
         send_command_reply(request, command, result, address, value);
         if (result == CommandResult::Success && (command == CmdType::Reboot || command == CmdType::EnterUpgradeMode)) {
             delay_ms(10);
