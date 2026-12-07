@@ -75,9 +75,10 @@ enum class PlugType : uint8_t {
 enum class CmdType : uint8_t {
     ReadParameter = 0x01,
     WriteParameter = 0x02,
-    Calibrate = 0x76,
-    StoreParameters = 0x78,
-    RestoreParameters = 0x79,
+    ReadStatus = 0x77,
+    Calibrate = 0x78,
+    StoreParameters = 0x79,
+    RestoreParameters = 0x7A,
     ClearErrors = 0x7B,
     Enable = 0x7C,
     Disable = 0x7D,
@@ -263,7 +264,7 @@ static void send_feedback(const RxPack& request, const bool status) {
     write_u16(data + 2, static_cast<int16_t>(angle * INT16_MAX));
     write_u16(data + 4, static_cast<int16_t>(speed * INT16_MAX));
     write_u16(data + 6, static_cast<int16_t>(torque * INT16_MAX));
-    send_frame(request.id, request.plug, data);
+    send_frame(qd4310.get_id(), request.plug, data);
 }
 
 static void send_command_reply(const RxPack& request, const CmdType command, const CommandResult result,
@@ -365,6 +366,10 @@ void StartCommunicateTask(void *argument) {
         }
 
         const auto command = static_cast<CmdType>(request.data[0]);
+        if (request.id == MANAGEMENT_ID + qd4310.get_id() && command == CmdType::ReadStatus) {
+            send_feedback(request, true);
+            continue;
+        }
         auto result = CommandResult::Success;
         uint16_t address = 0xFFFF;
         uint32_t value = 0xFFFFFFFF;
