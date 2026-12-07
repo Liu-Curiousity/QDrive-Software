@@ -47,9 +47,10 @@ inline constexpr float FOC_TORQUE_CONSTANT    = 0.27f;  // 转矩常数,单位Nm
 inline constexpr float FOC_GEAR_RATIO         = 1.0f;   // 电机转数与输出转数之比
 
 /*=========================驱动板参数==========================*/
-inline constexpr float FOC_MAX_CURRENT  = 1.65f;    // 最大电流,单位A
-inline constexpr float FOC_UNDERVOLTAGE = 6.0f;     // 默认欠压阈值,单位V
-inline constexpr float FOC_OVERVOLTAGE  = 27.0f;    // 默认过压阈值,单位V
+inline constexpr float FOC_MAX_CURRENT      = 1.65f;    // 最大电流,单位A
+inline constexpr float FOC_UNDERVOLTAGE     = 6.0f;     // 默认欠压阈值,单位V
+inline constexpr float FOC_OVERVOLTAGE      = 27.0f;    // 默认过压阈值,单位V
+inline constexpr float FOC_OVERTEMPERATURE  = 100.0f;   // 默认过温保护阈值,单位℃
 
 /*==========================配置参数==========================*/
 inline constexpr float FOC_MAX_SPEED  = 100.0f;     // 最大转速,单位rad/s

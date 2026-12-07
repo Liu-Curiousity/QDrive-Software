@@ -16,17 +16,23 @@ namespace {
     constexpr uint32_t ANTICOGGING_ADDRESS = 0x800;
     constexpr uint32_t STORAGE_MAGIC = 0x51443431;
 
-    enum Address : uint8_t {
+    // TODO:临时变量
+    constexpr float BOARD_TEMPERATURE = 0.0f;
+    constexpr float MOTOR_TEMPERATURE = 0.0f;
+
+    enum Address : uint16_t {
         SpeedKp, SpeedKi, SpeedKd,
         AngleKp, AngleKi, AngleKd,
         SpeedLimit, CurrentLimit, Timeout,
         NodeId, CanBaudrate, UartBaudrate, ControlMode,
         AngleRange, SpeedRange, TorqueRange,
         AccelerationRange, KpRange, KdRange,
-        UVPThreshold, OVPThreshold, GearRatio,
-        MotorKv, PolePairs, Inertia,
+        UVPThreshold, OVPThreshold, OTPThreshold,
+        ProductId = 0x1000, SoftwareVersion, HardwareVersion, BootloaderVersion,
+        PolePairs, GearRatio, MotorKv, Inertia,
         PhaseInductance, PhaseResistance, TorqueConstant,
-        SoftwareVersion, HardwareVersion, BootloaderVersion, ProductId,
+        CurrentOffsetU, CurrentOffsetV, CurrentOffsetW,
+        BusVoltage, BoardTemperature, MotorTemperature,
     };
 
     enum class Encoding : uint8_t {
@@ -49,6 +55,7 @@ namespace {
         float zero_electric_angle;
         float iu_offset;
         float iv_offset;
+        float iw_offset;
         float phase_resistance;
         float phase_inductance;
         uint32_t encoder_direction;
@@ -116,19 +123,26 @@ struct QD4310Storage::ParameterTable {
         {AccelerationRange, Encoding::Float32,  true,  &config.AMAX,            2500.0f,                1e-6f,      1e6f},
         {KpRange,           Encoding::Float32,  true,  &config.KPMAX,           2.5f,                   1e-6f,      1e6f},
         {KdRange,           Encoding::Float32,  true,  &config.KDMAX,           0.5f,                   1e-6f,      1e6f},
-        {UVPThreshold,      Encoding::Float32,  true,  &qd4310.uvc_threshold,   FOC_UNDERVOLTAGE,       0,        100},
-        {OVPThreshold,      Encoding::Float32,  true,  &qd4310.ovc_threshold,   FOC_OVERVOLTAGE,        0,        100},
+        {UVPThreshold,      Encoding::Float32,  true,  &qd4310.uvc_threshold,   FOC_UNDERVOLTAGE,       0,          INFINITY},
+        {OVPThreshold,      Encoding::Float32,  true,  &qd4310.ovc_threshold,   FOC_OVERVOLTAGE,        0,          INFINITY},
+        {OTPThreshold,      Encoding::Float32,  true,  &config.otp_threshold,   FOC_OVERTEMPERATURE,    0,          INFINITY},
+        {ProductId,         Encoding::Uint32,   false, &FOC_PRODUCT_ID          },
+        {SoftwareVersion,   Encoding::Uint32,   false, &FOC_SOFTWARE_VERSION    },
+        {HardwareVersion,   Encoding::Uint32,   false, &FOC_HARDWARE_VERSION    },
+        {BootloaderVersion, Encoding::Uint32,   false, &FOC_BOOTLOADER_VERSION  },
+        {PolePairs,         Encoding::Uint32,   false, &FOC_POLE_PAIRS          },
         {GearRatio,         Encoding::Float32,  false, &FOC_GEAR_RATIO          },
         {MotorKv,           Encoding::Float32,  false, &FOC_KV                  },
-        {PolePairs,         Encoding::Uint32,   false, &FOC_POLE_PAIRS          },
         {Inertia,           Encoding::Float32,  false, &FOC_INERTIA             },
         {PhaseInductance,   Encoding::Float32,  false, &FOC_PHASE_INDUCTANCE    },
         {PhaseResistance,   Encoding::Float32,  false, &FOC_PHASE_RESISTANCE    },
         {TorqueConstant,    Encoding::Float32,  false, &FOC_TORQUE_CONSTANT     },
-        {SoftwareVersion,   Encoding::Uint32,   false, &FOC_SOFTWARE_VERSION    },
-        {HardwareVersion,   Encoding::Uint32,   false, &FOC_HARDWARE_VERSION    },
-        {BootloaderVersion, Encoding::Uint32,   false, &FOC_BOOTLOADER_VERSION  },
-        {ProductId,         Encoding::Uint32,   false, &FOC_PRODUCT_ID          },
+        {CurrentOffsetU,    Encoding::Float32,  false, &qd4310.iu_offset        },
+        {CurrentOffsetV,    Encoding::Float32,  false, &qd4310.iv_offset        },
+        {CurrentOffsetW,    Encoding::Float32,  false, &qd4310.iw_offset        },
+        {BusVoltage,        Encoding::Float32,  false, &qd4310.voltage          },
+        {BoardTemperature,  Encoding::Float32,  false, &BOARD_TEMPERATURE       },
+        {MotorTemperature,  Encoding::Float32,  false, &MOTOR_TEMPERATURE       },
     };
 
     static constexpr auto STORED_PARAMETER_COUNT = [] {
@@ -173,6 +187,7 @@ void QD4310Storage::load_parameters() {
         qd4310.zero_electric_angle = calibration.zero_electric_angle;
         qd4310.iu_offset = calibration.iu_offset;
         qd4310.iv_offset = calibration.iv_offset;
+        qd4310.iw_offset = calibration.iw_offset;
         qd4310.phase_resistance = calibration.phase_resistance;
         qd4310.phase_inductance = calibration.phase_inductance;
         qd4310.encoder_direction = calibration.encoder_direction;
@@ -180,7 +195,12 @@ void QD4310Storage::load_parameters() {
     }
 
     uint32_t record[ParameterTable::STORED_PARAMETER_COUNT];
-    if (load_record(PARAMETERS_ADDRESS, record, sizeof(record))) {
+    bool loaded = load_record(PARAMETERS_ADDRESS, record, sizeof(record));
+    if (!loaded && load_record(PARAMETERS_ADDRESS, record, sizeof(record) - sizeof(record[0]))) {
+        record[ParameterTable::STORED_PARAMETER_COUNT - 1] = std::bit_cast<uint32_t>(FOC_OVERTEMPERATURE);
+        loaded = true;
+    }
+    if (loaded) {
         unsigned i = 0;
         for (const auto& parameter : ParameterTable::PARAMETERS) {
             if (parameter.writable) write_value(parameter, record[i++]);
@@ -215,7 +235,7 @@ void QD4310Storage::restore_parameters() {
 
 bool QD4310Storage::store_calibration(const QD4310& motor) {
     const BaseCalibration calibration{
-        motor.zero_electric_angle, motor.iu_offset, motor.iv_offset,
+        motor.zero_electric_angle, motor.iu_offset, motor.iv_offset, motor.iw_offset,
         motor.phase_resistance, motor.phase_inductance, motor.encoder_direction
     };
     return store_record(BASE_CALIBRATION_ADDRESS, &calibration, sizeof(calibration));
