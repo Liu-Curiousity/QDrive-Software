@@ -75,10 +75,11 @@ enum class PlugType : uint8_t {
 enum class CmdType : uint8_t {
     ReadParameter = 0x01,
     WriteParameter = 0x02,
-    ReadStatus = 0x77,
-    Calibrate = 0x78,
-    StoreParameters = 0x79,
-    RestoreParameters = 0x7A,
+    ReadStatus = 0x76,
+    Calibrate = 0x77,
+    StoreParameters = 0x78,
+    RestoreParameters = 0x79,
+    EnterUpgradeMode = 0x7A,
     ClearErrors = 0x7B,
     Enable = 0x7C,
     Disable = 0x7D,
@@ -217,40 +218,22 @@ static bool config_can_filter(FDCAN_HandleTypeDef *hfdcan) {
                                         FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE) == HAL_OK;
 }
 
-static bool can_transmit(const uint16_t id, const uint8_t *pdata) {
-    const FDCAN_TxHeaderTypeDef TxHeader = {
-        id, FDCAN_STANDARD_ID, FDCAN_DATA_FRAME, FDCAN_DLC_BYTES_8, FDCAN_ESI_ACTIVE,
-        FDCAN_BRS_OFF, FDCAN_CLASSIC_CAN, FDCAN_NO_TX_EVENTS, 0
-    };
-    return HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, pdata) == HAL_OK;
-}
-
-static void send_frame(const uint16_t id, const PlugType plug, const uint8_t *data, const bool reboot = false) {
+static void send_frame(const uint16_t id, const PlugType plug, const uint8_t *data) {
     if (plug == PlugType::CAN) {
-        if (can_transmit(id, data) && reboot) {
-            const auto tx_buffer = HAL_FDCAN_GetLatestTxFifoQRequestBuffer(&hfdcan1);
-            while (HAL_FDCAN_IsTxBufferMessagePending(&hfdcan1, tx_buffer)) {
-                FDCAN_ProtocolStatusTypeDef can_status;
-                if (HAL_FDCAN_GetProtocolStatus(&hfdcan1, &can_status) != HAL_OK || can_status.BusOff ||
-                    can_status.LastErrorCode == FDCAN_PROTOCOL_ERROR_ACK)
-                    break;
-                delay(1);
-            }
-        }
+        const uint8_t *pdata = data;
+        const FDCAN_TxHeaderTypeDef TxHeader = {
+            id, FDCAN_STANDARD_ID, FDCAN_DATA_FRAME, FDCAN_DLC_BYTES_8, FDCAN_ESI_ACTIVE,
+            FDCAN_BRS_OFF, FDCAN_CLASSIC_CAN, FDCAN_NO_TX_EVENTS, 0
+        };
+        HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, pdata);
     } else if (plug == PlugType::CDC) {
         uint8_t frame[UART_FRAME_SIZE];
         encode_uart_frame(frame, id, data);
-        if (cdc_tx_buffer.inBuffer(frame, sizeof(frame)) && reboot) {
-            while (cdc_tx_buffer.isTransmitting())
-                delay(1);
-        }
+        cdc_tx_buffer.inBuffer(frame, sizeof(frame));
     } else if (huart3.gState == HAL_UART_STATE_READY) {
         static uint8_t buffer[UART_FRAME_SIZE];
         encode_uart_frame(buffer, id, data);
-        if (HAL_UART_Transmit_DMA(&huart3, buffer, sizeof(buffer)) == HAL_OK && reboot) {
-            while (huart3.gState != HAL_UART_STATE_READY)
-                delay(1);
-        }
+        HAL_UART_Transmit_DMA(&huart3, buffer, sizeof(buffer));
     }
 }
 
@@ -274,7 +257,7 @@ static void send_command_reply(const RxPack& request, const CmdType command, con
     data[1] = static_cast<uint8_t>(result);
     write_u16(data + 2, address);
     write_u32(data + 4, result == CommandResult::Success ? value : UINT32_MAX);
-    send_frame(request.id, request.plug, data, command == CmdType::Reboot);
+    send_frame(request.id, request.plug, data);
 }
 
 static CommandResult calibrate() {
@@ -388,6 +371,8 @@ void StartCommunicateTask(void *argument) {
                 result = CommandResult::StorageError;
         } else if (command == CmdType::RestoreParameters) {
             QD4310Storage::restore_parameters();
+        } else if (command == CmdType::EnterUpgradeMode) {
+            result = CommandResult::StorageError; // master分支不支持升级
         } else if (command == CmdType::ClearErrors) {
             qd4310.clear_errors();
         } else if (command == CmdType::Enable) {
@@ -401,8 +386,10 @@ void StartCommunicateTask(void *argument) {
             continue;
         }
         send_command_reply(request, command, result, address, value);
-        if (command == CmdType::Reboot)
+        if (result == CommandResult::Success && (command == CmdType::Reboot || command == CmdType::EnterUpgradeMode)) {
+            delay_ms(10);
             NVIC_SystemReset();
+        }
     }
 }
 
