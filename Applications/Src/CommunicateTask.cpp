@@ -32,6 +32,8 @@
 #include "QD4310Storage.h"
 
 #include "usb_device.h"
+#include "usbd_cdc_if.h"
+#include "retarget/CDC_Tx_DualBuffer.h"
 #include "FreeRTOS.h"
 #include "QDrive_cfg.h"
 #include "queue.h"
@@ -43,7 +45,8 @@ static constexpr int16_t INT12_MAX = 2047;
 static constexpr uint32_t MANAGEMENT_ID = 0x100;
 static constexpr uint8_t DATA_SIZE = 8;
 static constexpr uint8_t UART_ID_SIZE = 2;
-static constexpr uint8_t UART_OVERHEAD = UART_ID_SIZE + 1;
+static constexpr uint8_t UART_FRAME_SIZE = DATA_SIZE + UART_ID_SIZE + 1;
+static constexpr uint8_t REQUEST_QUEUE_SIZE = 15;
 
 using CtrlType = QD4310::CtrlType;
 using CalibrationStatus = QD4310::CalibrationStatus;
@@ -66,6 +69,7 @@ enum class CommandResult : uint8_t {
 enum class PlugType : uint8_t {
     CAN,
     UART,
+    CDC,
 };
 
 enum class CmdType : uint8_t {
@@ -88,7 +92,9 @@ struct RxPack {
 };
 
 extern QD4310 qd4310;
-static uint8_t UART_RxBuffer[DATA_SIZE + UART_OVERHEAD + 1];
+static uint8_t UART_RxBuffer[UART_FRAME_SIZE + 1];
+static uint8_t CDC_RxFrame[UART_FRAME_SIZE];
+static TxDualBuffer<uint8_t, REQUEST_QUEUE_SIZE * UART_FRAME_SIZE> cdc_tx_buffer(CDC_Transmit_FS);
 static QueueHandle_t xQueue1;
 
 static uint16_t read_u16(const uint8_t *data) {
@@ -135,6 +141,22 @@ static void enqueue_request(const uint16_t id, const PlugType plug, const uint8_
     RxPack request{.id = id, .plug = plug, .data = {}};
     copy_n(data, DATA_SIZE, request.data);
     xQueueSendToBackFromISR(xQueue1, &request, &task_woken);
+}
+
+static uint8_t frame_crc(const uint8_t *frame) {
+    return CRC8(frame, UART_FRAME_SIZE - 1, 0x07, 0x00, 0x00, false, false);
+}
+
+static void enqueue_uart_frame(const uint8_t *frame, const PlugType plug, BaseType_t& task_woken) {
+    const auto id = read_u16(frame);
+    if (is_request_id(id) && frame_crc(frame) == frame[UART_FRAME_SIZE - 1])
+        enqueue_request(id, plug, frame + UART_ID_SIZE, task_woken);
+}
+
+static void encode_uart_frame(uint8_t *frame, const uint16_t id, const uint8_t *data) {
+    write_u16(frame, id);
+    copy_n(data, DATA_SIZE, frame + UART_ID_SIZE);
+    frame[UART_FRAME_SIZE - 1] = frame_crc(frame);
 }
 
 static bool set_control(const CtrlType mode, const uint8_t *data) {
@@ -214,11 +236,16 @@ static void send_frame(const uint16_t id, const PlugType plug, const uint8_t *da
                 delay(1);
             }
         }
+    } else if (plug == PlugType::CDC) {
+        uint8_t frame[UART_FRAME_SIZE];
+        encode_uart_frame(frame, id, data);
+        if (cdc_tx_buffer.inBuffer(frame, sizeof(frame)) && reboot) {
+            while (cdc_tx_buffer.isTransmitting())
+                delay(1);
+        }
     } else if (huart3.gState == HAL_UART_STATE_READY) {
-        static uint8_t buffer[DATA_SIZE + UART_OVERHEAD];
-        write_u16(buffer, id);
-        copy_n(data, DATA_SIZE, buffer + UART_ID_SIZE);
-        buffer[sizeof(buffer) - 1] = CRC8(buffer, sizeof(buffer) - 1, 0x07, 0x00, 0x00, false, false);
+        static uint8_t buffer[UART_FRAME_SIZE];
+        encode_uart_frame(buffer, id, data);
         if (HAL_UART_Transmit_DMA(&huart3, buffer, sizeof(buffer)) == HAL_OK && reboot) {
             while (huart3.gState != HAL_UART_STATE_READY)
                 delay(1);
@@ -300,7 +327,7 @@ void disconnect_usb() {
 }
 
 void StartCommunicateTask(void *argument) {
-    xQueue1 = xQueueCreate(5, sizeof(RxPack));
+    xQueue1 = xQueueCreate(REQUEST_QUEUE_SIZE, sizeof(RxPack));
     // 1.等待foc启动
     while (!qd4310.is_enabled())
         delay(10);
@@ -410,13 +437,8 @@ void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *hfdcan, uint32_t ErrorSt
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
     BaseType_t xHigherPriorityTaskWoken = pdFALSE;
     if (huart == &huart3) {
-        if (Size == DATA_SIZE + UART_OVERHEAD) {
-            const auto id = read_u16(UART_RxBuffer);
-            if (is_request_id(id) &&
-                CRC8(UART_RxBuffer, Size - 1, 0x07, 0x00, 0x00, false, false) == UART_RxBuffer[Size - 1]) {
-                enqueue_request(id, PlugType::UART, UART_RxBuffer + UART_ID_SIZE, xHigherPriorityTaskWoken);
-            }
-        }
+        if (Size == UART_FRAME_SIZE)
+            enqueue_uart_frame(UART_RxBuffer, PlugType::UART, xHigherPriorityTaskWoken);
         start_uart_receive(huart);
         portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
     }
@@ -427,4 +449,27 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
         __HAL_UNLOCK(huart);
         start_uart_receive(huart);
     }
+}
+
+static uint8_t cdc_rx_size;
+
+void CDC_Receive_FS_Callback(uint8_t *Buf, uint32_t *Len) {
+    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+    for (uint32_t i = 0; i < *Len; ++i) {
+        CDC_RxFrame[cdc_rx_size++] = Buf[i];
+        if (cdc_rx_size == UART_FRAME_SIZE) {
+            enqueue_uart_frame(CDC_RxFrame, PlugType::CDC, xHigherPriorityTaskWoken);
+            cdc_rx_size = 0;
+        }
+    }
+    portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+}
+
+void CDC_TransmitCplt_FS_Callback() {
+    cdc_tx_buffer.transmitComplete();
+}
+
+void CDC_DeInit_FS_Callback() {
+    cdc_rx_size = 0;
+    cdc_tx_buffer.reset();
 }
