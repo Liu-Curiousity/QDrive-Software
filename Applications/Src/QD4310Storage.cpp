@@ -1,4 +1,5 @@
 #include "QD4310Storage.h"
+#include "CanTiming.h"
 #include "QDrive_cfg.h"
 #include "Storage_EmbeddedFlash.h"
 #include "task.h"
@@ -114,7 +115,7 @@ struct QD4310Storage::ParameterTable {
         {CurrentLimit,      Encoding::Float32,  true,  &qd4310.max_current,     FOC_MAX_CURRENT,        0,          INFINITY},
         {Timeout,           Encoding::Float32,  true,  &qd4310.timeout,         0,                      0,          INFINITY},
         {NodeId,            Encoding::Uint32,   true,  &config.id,              0,                      0,          UINT8_MAX},
-        {CanBaudrate,       Encoding::Uint32,   true,  &config.can_baudrate,    1'000'000,              10'000,     1'000'000},
+        {CanBaudrate,       Encoding::Uint32,   true,  &config.can_baudrate,    CanTiming::MAX_BAUDRATE, CanTiming::MIN_BAUDRATE, CanTiming::MAX_BAUDRATE},
         {UartBaudrate,      Encoding::Uint32,   true,  &config.uart_baudrate,   115'200,                50'000,     10'000'000},
         {ControlMode,       Encoding::CtrlType, true,  &config.mode,            static_cast<float>(QD4310::CtrlType::CurrentCtrl), 0, static_cast<float>(QD4310::CtrlType::MitCtrl)},
         {AngleRange,        Encoding::Float32,  true,  &config.PMAX,            std::numbers::pi_v<float>, 1e-6f,   1e6f},
@@ -173,7 +174,8 @@ auto QD4310Storage::write_parameter(const uint16_t address, const uint32_t value
     if (!parameter->writable) return ParameterResult::ReadOnly;
 
     const float number = decode_parameter(*parameter, value);
-    if (number < parameter->min || number > parameter->max) return ParameterResult::InvalidValue; // TODO:检查CAN波特率
+    if (number < parameter->min || number > parameter->max) return ParameterResult::InvalidValue;
+    if (address == CanBaudrate && !CanTiming::calculate(value).prescaler) return ParameterResult::InvalidValue;
 
     write_value(*parameter, value);
     return ParameterResult::Success;

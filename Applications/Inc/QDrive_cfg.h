@@ -35,12 +35,12 @@ using QDRIVE_IRQ_MUTEX = irqMutex;
 
 inline constexpr uint32_t FOC_SOFTWARE_VERSION   = 0x0006'05'00u;   // 软件版本
 inline constexpr uint32_t FOC_BOOTLOADER_VERSION = 0x0000'00'00u;   // Bootloader版本
-inline constexpr uint32_t FOC_PRODUCT_ID         = 4310u;           // 产品ID
+inline constexpr uint32_t FOC_PRODUCT_ID         = 4310u << 16;     // 产品ID
 
 /*==========================电机参数==========================*/
 inline constexpr float FOC_KV                 = 33.0f;  // KV值,单位rpm/V
 inline constexpr uint32_t FOC_POLE_PAIRS      = 14;     // 极对数
-inline constexpr float FOC_MOTOR_WEIGHT       = 112.0f; // 电机重量,单位g
+inline constexpr float FOC_MOTOR_WEIGHT       = 127.0f; // 电机重量,单位g
 inline constexpr float FOC_INERTIA            = 202.0f; // 转动惯量,单位g·cm²
 inline constexpr float FOC_PHASE_INDUCTANCE   = 4.74f;  // 相电感,单位mH
 inline constexpr float FOC_PHASE_RESISTANCE   = 10.9f;  // 相电阻,单位Ω

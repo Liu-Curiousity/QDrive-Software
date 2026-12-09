@@ -25,6 +25,7 @@
 #include <algorithm>
 
 #include "util.h"
+#include "CanTiming.h"
 #include "task_public.h"
 #include "fdcan.h"
 #include "usart.h"
@@ -124,16 +125,6 @@ static void write_u32(uint8_t *data, const uint32_t value) {
 static int16_t decode_i12(const uint16_t raw) {
     return static_cast<int16_t>(raw << 4) >> 4;
 }
-
-struct CanTiming {
-    uint32_t clock = HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_FDCAN);
-    uint32_t time_quanta = 1 + hfdcan1.Init.NominalTimeSeg1 + hfdcan1.Init.NominalTimeSeg2;
-
-    [[nodiscard]] uint32_t prescaler(const uint32_t baudrate) const {
-        const uint32_t value = baudrate ? clock / time_quanta / baudrate : 0;
-        return IS_FDCAN_NOMINAL_PRESCALER(value) ? value : 0;
-    }
-};
 
 static bool is_request_id(const uint32_t id) {
     return id == qd4310.get_id() || id == MANAGEMENT_ID + qd4310.get_id();
@@ -318,14 +309,17 @@ void StartCommunicateTask(void *argument) {
     // 2.应用ID
     qd4310.set_id(config.id);
     // 2.初始化CAN并开启CAN接收
-    const CanTiming timing;
-    const auto initial_prescaler = hfdcan1.Init.NominalPrescaler;
-    auto prescaler = timing.prescaler(config.can_baudrate);
-    if (prescaler && prescaler != initial_prescaler) {
-        hfdcan1.Init.NominalPrescaler = prescaler;
-        if (HAL_FDCAN_Init(&hfdcan1) != HAL_OK) prescaler = 0;
+    auto timing = CanTiming::calculate(config.can_baudrate);
+    if (!timing.prescaler) {
+        config.can_baudrate = CanTiming::MAX_BAUDRATE;
+        timing = CanTiming::calculate(config.can_baudrate);
     }
-    if (!prescaler) config.can_baudrate = timing.clock / timing.time_quanta / initial_prescaler;
+    if (!timing.prescaler) Error_Handler();
+    hfdcan1.Init.NominalPrescaler = timing.prescaler;
+    hfdcan1.Init.NominalTimeSeg1 = timing.seg1;
+    hfdcan1.Init.NominalTimeSeg2 = timing.seg2;
+    hfdcan1.Init.NominalSyncJumpWidth = min(timing.seg1, timing.seg2);
+    if (HAL_FDCAN_Init(&hfdcan1) != HAL_OK) Error_Handler();
     config_can_filter(&hfdcan1);
     start_can_receive(&hfdcan1);
     // 3.开启UART接收
