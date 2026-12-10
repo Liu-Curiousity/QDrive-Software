@@ -22,8 +22,8 @@ namespace {
     constexpr float MOTOR_TEMPERATURE = 0.0f;
 
     enum Address : uint16_t {
-        SpeedKp, SpeedKi, SpeedKd,
-        AngleKp, AngleKi, AngleKd,
+        SpeedKp, SpeedKi, SpeedKd, SpeedIntegralLimit,
+        AngleKp, AngleKi, AngleKd, AngleIntegralLimit,
         SpeedLimit, CurrentLimit, Timeout,
         NodeId, CanBaudrate, UartBaudrate, ControlMode,
         AngleRange, SpeedRange, TorqueRange,
@@ -74,16 +74,6 @@ namespace {
         return parameter.encoding == Encoding::Float32 ? std::bit_cast<float>(value) : static_cast<float>(value);
     }
 
-    void write_value(const Parameter& parameter, const uint32_t value) {
-        auto *target = const_cast<void *>(parameter.value);
-        if (parameter.encoding == Encoding::Float32)
-            *static_cast<float *>(target) = std::bit_cast<float>(value);
-        else if (parameter.encoding == Encoding::CtrlType)
-            *static_cast<QD4310::CtrlType *>(target) = static_cast<QD4310::CtrlType>(value);
-        else
-            *static_cast<uint32_t *>(target) = value;
-    }
-
     bool load_record(const uint32_t address, void *data, const uint32_t size) {
         uint32_t magic;
         return storage.read(address + size, &magic, sizeof(magic)) && magic == STORAGE_MAGIC &&
@@ -103,14 +93,35 @@ namespace {
 }
 
 struct QD4310Storage::ParameterTable {
+    static void write_value(const Parameter& parameter, const uint32_t value) {
+        if (parameter.address == SpeedIntegralLimit || parameter.address == AngleIntegralLimit) {
+            const float limit = std::bit_cast<float>(value);
+            auto& pid = parameter.address == SpeedIntegralLimit ? qd4310.pid_speed : qd4310.pid_angle;
+            irqMutex mutex;
+            pid.sum_error_limit_p = limit;
+            pid.sum_error_limit_n = -limit;
+            return;
+        }
+
+        auto *target = const_cast<void *>(parameter.value);
+        if (parameter.encoding == Encoding::Float32)
+            *static_cast<float *>(target) = std::bit_cast<float>(value);
+        else if (parameter.encoding == Encoding::CtrlType)
+            *static_cast<QD4310::CtrlType *>(target) = static_cast<QD4310::CtrlType>(value);
+        else
+            *static_cast<uint32_t *>(target) = value;
+    }
+
     static constexpr Parameter PARAMETERS[] = {
         // 地址、编码、可写、值、默认值、最小值、最大值
         {SpeedKp,           Encoding::Float32,  true,  &qd4310.pid_speed.kp,    FOC_SPEED_KP,           -INFINITY,  INFINITY},
         {SpeedKi,           Encoding::Float32,  true,  &qd4310.pid_speed.ki,    FOC_SPEED_KI,           -INFINITY,  INFINITY},
         {SpeedKd,           Encoding::Float32,  true,  &qd4310.pid_speed.kd,    FOC_SPEED_KD,           -INFINITY,  INFINITY},
+        {SpeedIntegralLimit, Encoding::Float32, true, &qd4310.pid_speed.sum_error_limit_p, FOC_SPEED_INTEGRAL_LIMIT, 0, INFINITY},
         {AngleKp,           Encoding::Float32,  true,  &qd4310.pid_angle.kp,    FOC_ANGLE_KP,           -INFINITY,  INFINITY},
         {AngleKi,           Encoding::Float32,  true,  &qd4310.pid_angle.ki,    FOC_ANGLE_KI,           -INFINITY,  INFINITY},
         {AngleKd,           Encoding::Float32,  true,  &qd4310.pid_angle.kd,    FOC_ANGLE_KD,           -INFINITY,  INFINITY},
+        {AngleIntegralLimit, Encoding::Float32, true, &qd4310.pid_angle.sum_error_limit_p, FOC_ANGLE_INTEGRAL_LIMIT, 0, INFINITY},
         {SpeedLimit,        Encoding::Float32,  true,  &qd4310.max_speed,       FOC_MAX_SPEED,          0,          INFINITY},
         {CurrentLimit,      Encoding::Float32,  true,  &qd4310.max_current,     FOC_MAX_CURRENT,        0,          INFINITY},
         {Timeout,           Encoding::Float32,  true,  &qd4310.timeout,         0,                      0,          INFINITY},
@@ -174,10 +185,10 @@ auto QD4310Storage::write_parameter(const uint16_t address, const uint32_t value
     if (!parameter->writable) return ParameterResult::ReadOnly;
 
     const float number = decode_parameter(*parameter, value);
-    if (number < parameter->min || number > parameter->max) return ParameterResult::InvalidValue;
+    if (!(parameter->min <= number && number <= parameter->max)) return ParameterResult::InvalidValue;
     if (address == CanBaudrate && !CanTiming::calculate(value).prescaler) return ParameterResult::InvalidValue;
 
-    write_value(*parameter, value);
+    ParameterTable::write_value(*parameter, value);
     return ParameterResult::Success;
 }
 
@@ -198,16 +209,10 @@ void QD4310Storage::load_parameters() {
     }
 
     uint32_t record[ParameterTable::STORED_PARAMETER_COUNT];
-    bool loaded = load_record(PARAMETERS_ADDRESS, record, sizeof(record));
-    if (!loaded && load_record(PARAMETERS_ADDRESS, record, sizeof(record) - sizeof(record[0]))) {
-        record[ParameterTable::STORED_PARAMETER_COUNT - 1] = std::bit_cast<uint32_t>(FOC_OVERTEMPERATURE);
-        loaded = true;
-    }
-    if (loaded) {
+    if (load_record(PARAMETERS_ADDRESS, record, sizeof(record))) {
         unsigned i = 0;
-        for (const auto& parameter : ParameterTable::PARAMETERS) {
-            if (parameter.writable) write_value(parameter, record[i++]);
-        }
+        for (const auto& parameter : ParameterTable::PARAMETERS)
+            if (parameter.writable) ParameterTable::write_value(parameter, record[i++]);
     } else {
         restore_parameters();
     }
@@ -232,7 +237,7 @@ void QD4310Storage::restore_parameters() {
         const uint32_t value = parameter.encoding == Encoding::Float32
                                ? std::bit_cast<uint32_t>(parameter.default_value)
                                : static_cast<uint32_t>(parameter.default_value);
-        write_value(parameter, value);
+        ParameterTable::write_value(parameter, value);
     }
 }
 

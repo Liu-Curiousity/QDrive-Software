@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include "sys_public.h"
 
@@ -59,9 +60,11 @@ inline constexpr float FOC_MAX_SPEED  = 100.0f;     // 最大转速,单位rad/s
 inline constexpr float FOC_CURRENT_KP = 8.7f;
 inline constexpr float FOC_CURRENT_KI = 17000.0f;
 inline constexpr float FOC_CURRENT_KD = 0.0f;
-inline constexpr float FOC_SPEED_KP   = 0.029f;
-inline constexpr float FOC_SPEED_KI   = 3.7f;
+inline constexpr float FOC_SPEED_KP   = 0.0085f;
+inline constexpr float FOC_SPEED_KI   = 1.0f;
 inline constexpr float FOC_SPEED_KD   = 0.0f;
+inline constexpr float FOC_SPEED_INTEGRAL_LIMIT = 0.21f;
 inline constexpr float FOC_ANGLE_KP   = 100.0f;
 inline constexpr float FOC_ANGLE_KI   = 0.0f;
 inline constexpr float FOC_ANGLE_KD   = 0.0f;
+inline constexpr float FOC_ANGLE_INTEGRAL_LIMIT = INFINITY;
