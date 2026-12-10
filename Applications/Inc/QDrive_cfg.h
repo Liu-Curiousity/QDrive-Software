@@ -68,3 +68,8 @@ inline constexpr float FOC_ANGLE_KP   = 100.0f;
 inline constexpr float FOC_ANGLE_KI   = 0.0f;
 inline constexpr float FOC_ANGLE_KD   = 0.0f;
 inline constexpr float FOC_ANGLE_INTEGRAL_LIMIT = INFINITY;
+
+inline constexpr uint16_t FOC_CTRL_FREQUENCY         = 5000;
+inline constexpr uint16_t FOC_CURRENT_CTRL_FREQUENCY = 20000;
+inline constexpr float FOC_CURRENT_FILTER_CUTOFF = 1500.0f;
+inline constexpr float FOC_SPEED_FILTER_CUTOFF   = 300.0f;

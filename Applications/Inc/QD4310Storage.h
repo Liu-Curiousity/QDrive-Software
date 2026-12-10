@@ -9,13 +9,15 @@ struct CommunicationSettings {
     uint32_t uart_baudrate{};
     uint32_t can_baudrate{};
     QD4310::CtrlType mode{};
-    float PMAX{};          // rad
-    float VMAX{};          // rad/s
-    float TMAX{};          // Nm
-    float AMAX{};          // rad/s²
-    float KPMAX{};         // Nm/rad
-    float KDMAX{};         // Nm/(rad/s)
-    float otp_threshold{}; // ℃
+    float PMAX{};                  // rad
+    float VMAX{};                  // rad/s
+    float TMAX{};                  // Nm
+    float AMAX{};                  // rad/s²
+    float KPMAX{};                 // Nm/rad
+    float KDMAX{};                 // Nm/(rad/s)
+    float otp_threshold{};         // ℃
+    float current_filter_cutoff{}; // Hz
+    float speed_filter_cutoff{};   // Hz
 };
 
 extern CommunicationSettings config;

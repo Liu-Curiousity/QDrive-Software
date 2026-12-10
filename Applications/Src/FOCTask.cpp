@@ -35,18 +35,18 @@ static BLDC_Driver_DRV8300 bldc_driver(&htim1, 2125);
 static Encoder_MT6826S bldc_encoder(SPI1_CSn_GPIO_Port, SPI1_CSn_Pin, &hspi1);
 static CurrentSensor_Embed current_sensor(&hadc1, &hadc2);
 
-static LowPassFilter_2_Order CurrentQFilter(0.00005f, 1500); // 20kHz
-static LowPassFilter_2_Order CurrentDFilter(0.00005f, 1500); // 20kHz
-static LowPassFilter_2_Order SpeedFilter(0.00005f, 300);     // 20kHz
+static LowPassFilter_2_Order CurrentQFilter(1.0f / FOC_CURRENT_CTRL_FREQUENCY, FOC_CURRENT_FILTER_CUTOFF);
+static LowPassFilter_2_Order CurrentDFilter(1.0f / FOC_CURRENT_CTRL_FREQUENCY, FOC_CURRENT_FILTER_CUTOFF);
+static LowPassFilter_2_Order SpeedFilter(1.0f / FOC_CURRENT_CTRL_FREQUENCY, FOC_SPEED_FILTER_CUTOFF);
 
-QD4310 qd4310(FOC_POLE_PAIRS, 5000, 20000,
+QD4310 qd4310(FOC_POLE_PAIRS, FOC_CTRL_FREQUENCY, FOC_CURRENT_CTRL_FREQUENCY,
               CurrentQFilter, CurrentDFilter, SpeedFilter,
               bldc_driver, bldc_encoder, current_sensor,
               PID(PID::delta_type,
                   FOC_CURRENT_KP,
                   FOC_CURRENT_KI,
                   FOC_CURRENT_KD,
-                  0.00005f, // 20kHz
+                  1.0f / FOC_CURRENT_CTRL_FREQUENCY,
                   INFINITY,
                   -INFINITY,
                   1.0f,
@@ -56,7 +56,7 @@ QD4310 qd4310(FOC_POLE_PAIRS, 5000, 20000,
                   FOC_CURRENT_KP,
                   FOC_CURRENT_KI,
                   FOC_CURRENT_KD,
-                  0.00005f, // 20kHz
+                  1.0f / FOC_CURRENT_CTRL_FREQUENCY,
                   INFINITY,
                   -INFINITY,
                   1.0f,
@@ -66,7 +66,7 @@ QD4310 qd4310(FOC_POLE_PAIRS, 5000, 20000,
                   FOC_SPEED_KP,
                   FOC_SPEED_KI,
                   FOC_SPEED_KD,
-                  0.0002f, // 5kHz
+                  1.0f / FOC_CTRL_FREQUENCY,
                   FOC_SPEED_INTEGRAL_LIMIT,
                   -FOC_SPEED_INTEGRAL_LIMIT
               ),
@@ -74,7 +74,7 @@ QD4310 qd4310(FOC_POLE_PAIRS, 5000, 20000,
                   FOC_ANGLE_KP,
                   FOC_ANGLE_KI,
                   FOC_ANGLE_KD,
-                  0.0002f, // 5kHz
+                  1.0f / FOC_CTRL_FREQUENCY,
                   FOC_ANGLE_INTEGRAL_LIMIT,
                   -FOC_ANGLE_INTEGRAL_LIMIT
               )
@@ -83,9 +83,12 @@ QD4310 qd4310(FOC_POLE_PAIRS, 5000, 20000,
 QDrive& qdrive = *reinterpret_cast<QDrive *>(&qd4310);
 
 void StartFOCTask(void *argument) {
+    QD4310Storage::load_parameters();
+    CurrentQFilter.setFc(config.current_filter_cutoff);
+    CurrentDFilter.setFc(config.current_filter_cutoff);
+    SpeedFilter.setFc(config.speed_filter_cutoff);
     HAL_TIM_Base_Start_IT(&htim6);            // 开启速度环位置环中断控制
     HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_4); //开启PWM输出,用于触发ADC采样
-    QD4310Storage::load_parameters();
     qd4310.init();                            // 初始化FOC
     qd4310.enable();                          // 使能FOC
     while (true) {
