@@ -44,10 +44,13 @@ public:
         static constexpr float R_SENSE = 0.05f;           // 采样电阻阻值,单位:Ω
 
         const float iu = 2048 - static_cast<float>(hadc2->Instance->JDR1);
-        this->iu = iu_offset + iu / ADC_REVOLUTION * V_REF / OP_AMP_GAIN / R_SENSE;
         const float iv = static_cast<float>(hadc1->Instance->JDR1) - 2048;
-        this->iv = iv_offset + iv / ADC_REVOLUTION * V_REF / OP_AMP_GAIN / R_SENSE;
-        this->iw = iw_offset - (this->iu + this->iv);
+        this->iu = iu / ADC_REVOLUTION * V_REF / OP_AMP_GAIN / R_SENSE;
+        this->iv = iv / ADC_REVOLUTION * V_REF / OP_AMP_GAIN / R_SENSE;
+        this->iw = -this->iu - this->iv;
+        this->iu += iu_offset;
+        this->iv += iv_offset;
+        this->iw += iw_offset;
     }
 
 private:

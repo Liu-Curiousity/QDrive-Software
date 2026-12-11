@@ -61,11 +61,12 @@ _Min_Stack_Size = 0x400; /* required amount of stack */
 /* Specify the memory areas */
 MEMORY
 {
-  RAM               (xrw)   : ORIGIN = 0x20000000,    LENGTH = 28K
-  CCMRAM            (xrw)   : ORIGIN = 0x20007000,    LENGTH = 4K
-  FLASH_BOOTLOADER  (rx)    : ORIGIN = 0x08000000,    LENGTH = 16K
-  FLASH             (rx)    : ORIGIN = 0x08004000,    LENGTH = 102K
-  FLASH_DATA        (rx)    : ORIGIN = 0x0801D800,    LENGTH = 10K
+  RAM       (xrw)   : ORIGIN = 0x20000000,    LENGTH = 28K
+  CCMRAM    (xrw)   : ORIGIN = 0x20007000,    LENGTH = 4K
+  FLASH_BOOTLOADER (rx) : ORIGIN = 0x08000000, LENGTH = 14K
+  FLASH_DFU        (rx) : ORIGIN = 0x08003800, LENGTH = 2K
+  FLASH     (rx)    : ORIGIN = 0x08004000,    LENGTH = 102K
+  FLASH_DATA(rx)    : ORIGIN = 0x0801D800,    LENGTH = 10K
 }
 
 /* Define output sections */
@@ -111,9 +112,6 @@ SECTIONS
     *(.rodata)         /* .rodata sections (constants, strings, etc.) */
     *(.rodata*)        /* .rodata* sections (constants, strings, etc.) */
     . = ALIGN(4);
-    _shell_command_start = .;
-    KEEP (*(shellCommand))
-    _shell_command_end = .;
   } >FLASH
 
   .ARM.extab (READONLY) : /* The "READONLY" keyword is only supported in GCC11 and later, remove it if using GCC10 or earlier. */

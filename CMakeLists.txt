@@ -22,8 +22,6 @@ endif ()
 # Set the project name
 set(CMAKE_PROJECT_NAME FOC_QD4310)
 
-# Include toolchain file
-include("cmake/gcc-arm-none-eabi.cmake")
 
 # Enable compile command to ease indexing with e.g. clangd
 set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
@@ -44,14 +42,13 @@ add_subdirectory(cmake/stm32cubemx)
 add_subdirectory(UserLib/QDrive)
 add_subdirectory(UserLib/QD4310)
 add_subdirectory(UserLib/PID)
-add_subdirectory(UserLib/LetterShell)
 
 # Link directories setup
 target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
         # Add user defined library search paths
 )
 
-file(GLOB_RECURSE APPLICATION_SOURCES "./Applications/*.c" "./Applications/*.cpp")
+file(GLOB_RECURSE APPLICATION_SOURCES CONFIGURE_DEPENDS "./Applications/*.c" "./Applications/*.cpp")
 file(GLOB_RECURSE BSP_SOURCES "./BSP/*.c" "./BSP/*.cpp")
 
 # Add sources to executable
@@ -81,7 +78,6 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
         QDrive
         qd4310
         pid
-        LetterShell
 )
 
 target_include_directories(QDrive PUBLIC
@@ -89,21 +85,8 @@ target_include_directories(QDrive PUBLIC
         ${CMAKE_SOURCE_DIR}/BSP
 )
 
-target_include_directories(LetterShell PUBLIC
-        ${CMAKE_SOURCE_DIR}/Applications/Inc
-)
+target_link_libraries(QDrive stm32cubemx)
 
-target_compile_definitions(LetterShell PUBLIC
-        SHELL_CFG_USER="shell_cfg_user.h"
-)
-
-target_link_libraries(LetterShell PUBLIC
-        stm32cubemx
-)
-
-target_compile_options(LetterShell PRIVATE
-        -Os
-)
 
 # 查找 UserLib 下的所有源文件
 file(GLOB_RECURSE USERLIB_SOURCES "Applications/*.*" "BSP/*.*")

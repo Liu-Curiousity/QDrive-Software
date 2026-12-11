@@ -22,22 +22,23 @@
 #include "adc.h"
 #include "main.h"
 
-void qdrive_delay_ms(const uint32_t ms) {
-    delay_ms(ms);
-}
-
 void version_detect() {
     if (HAL_GPIO_ReadPin(VersionDetect_D_GPIO_Port, VersionDetect_D_Pin) == GPIO_PIN_SET) {
         FOC_HARDWARE_VERSION = FOC_HARDWARE_VERSIONS[1];
     } else {
         HAL_ADCEx_Calibration_Start(&hadc2, ADC_SINGLE_ENDED); //校准ADC
 
+        ADC_Enable(&hadc1);
         ADC_Enable(&hadc2);
         LL_ADC_REG_StartConversion(ADC1);
-        while (LL_ADC_REG_IsConversionOngoing(ADC2)) {}
-        if (std::abs(LL_ADC_REG_ReadConversionData12(ADC2) - 54) <= 50) {
+        while (!LL_ADC_IsActiveFlag_EOC(ADC1) || !LL_ADC_IsActiveFlag_EOC(ADC2)) {}
+        (void)LL_ADC_REG_ReadConversionData12(ADC1);
+        const auto adc_value = LL_ADC_REG_ReadConversionData12(ADC2);
+        ADC_Disable(&hadc1);
+        ADC_Disable(&hadc2);
+        if (std::abs(adc_value - 54) <= 50) {
             FOC_HARDWARE_VERSION = FOC_HARDWARE_VERSIONS[2];
-        } else if (std::abs(LL_ADC_REG_ReadConversionData12(ADC2) - 372) <= 50) {
+        } else if (std::abs(adc_value - 372) <= 50) {
             FOC_HARDWARE_VERSION = FOC_HARDWARE_VERSIONS[3];
         } else {
             FOC_HARDWARE_VERSION = FOC_HARDWARE_VERSIONS[0];

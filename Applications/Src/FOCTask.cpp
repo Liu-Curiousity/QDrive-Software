@@ -18,7 +18,6 @@
  */
 
 #include "task_public.h"
-#include "FreeRTOS.h"
 #include "QDrive.h"
 #include "QDrive_cfg.h"
 #include "tim.h"
@@ -27,30 +26,29 @@
 #include "cmsis_os2.h"
 #include "Encoder_MT6826S.h"
 #include "BLDC_Driver_DRV8300.h"
-#include "Storage_EmbeddedFlash.h"
 #include "CurrentSensor_Embed.h"
 #include "filters.h"
 #include "QD4310.h"
-#include "task.h"
+#include "QD4310Storage.h"
 
 static BLDC_Driver_DRV8300 bldc_driver(&htim1, 2125);
 static Encoder_MT6826S bldc_encoder(SPI1_CSn_GPIO_Port, SPI1_CSn_Pin, &hspi1);
 static CurrentSensor_Embed current_sensor(&hadc1, &hadc2);
 
-static LowPassFilter_2_Order CurrentQFilter(0.00005f, 1500); // 20kHz
-static LowPassFilter_2_Order CurrentDFilter(0.00005f, 1500); // 20kHz
-static LowPassFilter_2_Order SpeedFilter(0.00005f, 300);     // 20kHz
+static LowPassFilter_2_Order CurrentQFilter(1.0f / FOC_CURRENT_CTRL_FREQUENCY, FOC_CURRENT_FILTER_CUTOFF);
+static LowPassFilter_2_Order CurrentDFilter(1.0f / FOC_CURRENT_CTRL_FREQUENCY, FOC_CURRENT_FILTER_CUTOFF);
+static LowPassFilter_2_Order SpeedFilter(1.0f / FOC_CURRENT_CTRL_FREQUENCY, FOC_SPEED_FILTER_CUTOFF);
 
-QD4310 qd4310(FOC_POLE_PAIRS, 5000, 20000,
+QD4310 qd4310(FOC_POLE_PAIRS, FOC_CTRL_FREQUENCY, FOC_CURRENT_CTRL_FREQUENCY,
               CurrentQFilter, CurrentDFilter, SpeedFilter,
-              bldc_driver, bldc_encoder, storage, current_sensor,
+              bldc_driver, bldc_encoder, current_sensor,
               PID(PID::delta_type,
                   FOC_CURRENT_KP,
                   FOC_CURRENT_KI,
                   FOC_CURRENT_KD,
-                  0.00005f, // 20kHz
-                  nullopt,
-                  nullopt,
+                  1.0f / FOC_CURRENT_CTRL_FREQUENCY,
+                  INFINITY,
+                  -INFINITY,
                   1.0f,
                   -1.0f
               ),
@@ -58,9 +56,9 @@ QD4310 qd4310(FOC_POLE_PAIRS, 5000, 20000,
                   FOC_CURRENT_KP,
                   FOC_CURRENT_KI,
                   FOC_CURRENT_KD,
-                  0.00005f, // 20kHz
-                  nullopt,
-                  nullopt,
+                  1.0f / FOC_CURRENT_CTRL_FREQUENCY,
+                  INFINITY,
+                  -INFINITY,
                   1.0f,
                   -1.0f
               ),
@@ -68,27 +66,27 @@ QD4310 qd4310(FOC_POLE_PAIRS, 5000, 20000,
                   FOC_SPEED_KP,
                   FOC_SPEED_KI,
                   FOC_SPEED_KD,
-                  0.0002f, // 5kHz
-                  2.0f,
-                  -2.0f,
-                  FOC_MAX_CURRENT,
-                  -FOC_MAX_CURRENT
+                  1.0f / FOC_CTRL_FREQUENCY,
+                  FOC_SPEED_INTEGRAL_LIMIT,
+                  -FOC_SPEED_INTEGRAL_LIMIT
               ),
               PID(PID::position_type,
                   FOC_ANGLE_KP,
                   FOC_ANGLE_KI,
                   FOC_ANGLE_KD,
-                  0.0002f, // 5kHz
-                  nullopt,
-                  nullopt,
-                  FOC_MAX_SPEED,
-                  -FOC_MAX_SPEED
+                  1.0f / FOC_CTRL_FREQUENCY,
+                  FOC_ANGLE_INTEGRAL_LIMIT,
+                  -FOC_ANGLE_INTEGRAL_LIMIT
               )
 );
 
 QDrive& qdrive = *reinterpret_cast<QDrive *>(&qd4310);
 
 void StartFOCTask(void *argument) {
+    QD4310Storage::load_parameters();
+    CurrentQFilter.setFc(config.current_filter_cutoff);
+    CurrentDFilter.setFc(config.current_filter_cutoff);
+    SpeedFilter.setFc(config.speed_filter_cutoff);
     HAL_TIM_Base_Start_IT(&htim6);            // 开启速度环位置环中断控制
     HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_4); //开启PWM输出,用于触发ADC采样
     qd4310.init();                            // 初始化FOC
@@ -112,7 +110,7 @@ void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc) {
                 !LL_ADC_REG_IsConversionOngoing(hadc2.Instance)) {
                 if (LL_ADC_IsActiveFlag_EOC(hadc1.Instance)) {
                     const uint16_t adc_value = LL_ADC_REG_ReadConversionData12(hadc1.Instance);
-                    qd4310.updateVoltage(adc_value / 4095.0f * 3.3f / 2 * 17);
+                    qd4310.update_voltage(adc_value / 4095.0f * 3.3f / 2 * 17);
                 }
                 if (LL_ADC_IsActiveFlag_EOC(hadc2.Instance)) {
                     (void)LL_ADC_REG_ReadConversionData12(hadc2.Instance);
@@ -125,13 +123,13 @@ void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc) {
             }
         }
 
-        qd4310.loopCtrl();
+        qd4310.loop_ctrl();
     }
 }
 
 __attribute__((section(".ccmram_func")))
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
     if (&htim6 == htim) {
-        qd4310.Ctrl_ISR();
+        qd4310.ctrl_isr();
     }
 }
