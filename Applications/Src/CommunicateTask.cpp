@@ -366,7 +366,6 @@ void StartCommunicateTask(void *argument) {
         } else if (command == CmdType::RestoreParameters) {
             QD4310Storage::restore_parameters();
         } else if (command == CmdType::EnterUpgradeMode) {
-            result = CommandResult::StorageError;
             QD4310Storage::request_upgrade();
         } else if (command == CmdType::ClearErrors) {
             qd4310.clear_errors();
