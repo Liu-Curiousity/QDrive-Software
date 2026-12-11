@@ -17,6 +17,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 #include "sys_public.h"
 
 inline constexpr uint32_t FOC_HARDWARE_VERSIONS[] = {
@@ -45,7 +46,7 @@ inline constexpr float FOC_MOTOR_WEIGHT       = 127.0f; // 电机重量,单位g
 inline constexpr float FOC_INERTIA            = 202.0f; // 转动惯量,单位g·cm²
 inline constexpr float FOC_PHASE_INDUCTANCE   = 4.74f;  // 相电感,单位mH
 inline constexpr float FOC_PHASE_RESISTANCE   = 10.9f;  // 相电阻,单位Ω
-inline constexpr float FOC_TORQUE_CONSTANT    = 0.27f;  // 转矩常数,单位Nm/A
+inline constexpr float FOC_TORQUE_CONSTANT    = 0.172f;  // 转矩常数,单位Nm/A
 inline constexpr float FOC_GEAR_RATIO         = 1.0f;   // 电机转数与输出转数之比
 
 /*=========================驱动板参数==========================*/
@@ -61,13 +62,20 @@ inline constexpr float FOC_CURRENT_KP = 8.7f;
 inline constexpr float FOC_CURRENT_KI = 17000.0f;
 inline constexpr float FOC_CURRENT_KD = 0.0f;
 inline constexpr float FOC_SPEED_KP   = 0.0085f;
-inline constexpr float FOC_SPEED_KI   = 1.0f;
+inline constexpr float FOC_SPEED_KI   = 0.5f;
 inline constexpr float FOC_SPEED_KD   = 0.0f;
-inline constexpr float FOC_SPEED_INTEGRAL_LIMIT = 0.21f;
-inline constexpr float FOC_ANGLE_KP   = 100.0f;
+inline constexpr float FOC_SPEED_INTEGRAL_LIMIT = 0.13f;
+inline constexpr float FOC_ANGLE_KP   = 50.0f;
 inline constexpr float FOC_ANGLE_KI   = 0.0f;
 inline constexpr float FOC_ANGLE_KD   = 0.0f;
 inline constexpr float FOC_ANGLE_INTEGRAL_LIMIT = INFINITY;
+
+inline constexpr float FOC_PMAX = std::numbers::pi_v<float>;
+inline constexpr float FOC_VMAX = 100.0f;
+inline constexpr float FOC_TMAX = FOC_TORQUE_CONSTANT * FOC_MAX_CURRENT;
+inline constexpr float FOC_AMAX = 2500.0f;
+inline constexpr float FOC_KPMAX = 2.5f;
+inline constexpr float FOC_KDMAX = 0.5f;
 
 inline constexpr uint16_t FOC_CTRL_FREQUENCY         = 5000;
 inline constexpr uint16_t FOC_CURRENT_CTRL_FREQUENCY = 20000;
