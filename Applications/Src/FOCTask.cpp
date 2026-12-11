@@ -97,6 +97,25 @@ void StartFOCTask(void *argument) {
     }
 }
 
+static void update_bus_voltage() {
+    // 先读取上一轮结果，读取 DR 会清除对应 ADC 的 EOC。
+    if (!LL_ADC_REG_IsConversionOngoing(hadc1.Instance) &&
+        !LL_ADC_REG_IsConversionOngoing(hadc2.Instance)) {
+        if (LL_ADC_IsActiveFlag_EOC(hadc1.Instance)) {
+            const uint16_t adc_value = LL_ADC_REG_ReadConversionData12(hadc1.Instance);
+            qd4310.update_voltage(adc_value / 4095.0f * 3.3f / 2 * 17);
+        }
+        if (LL_ADC_IsActiveFlag_EOC(hadc2.Instance)) {
+            (void)LL_ADC_REG_ReadConversionData12(hadc2.Instance);
+        }
+
+        // 仅在安全的 PWM 相位启动下一轮双 ADC 常规转换。
+        if (!__HAL_TIM_IS_TIM_COUNTING_DOWN(&htim1)) {
+            LL_ADC_REG_StartConversion(hadc1.Instance);
+        }
+    }
+}
+
 __attribute__((section(".ccmram_func")))
 void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc) {
     if (&hadc1 == hadc) {
@@ -105,22 +124,7 @@ void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc) {
         static uint8_t count = 0;
         if (++count >= 20) {
             count = 0;
-            // 先读取上一轮结果，读取 DR 会清除对应 ADC 的 EOC。
-            if (!LL_ADC_REG_IsConversionOngoing(hadc1.Instance) &&
-                !LL_ADC_REG_IsConversionOngoing(hadc2.Instance)) {
-                if (LL_ADC_IsActiveFlag_EOC(hadc1.Instance)) {
-                    const uint16_t adc_value = LL_ADC_REG_ReadConversionData12(hadc1.Instance);
-                    qd4310.update_voltage(adc_value / 4095.0f * 3.3f / 2 * 17);
-                }
-                if (LL_ADC_IsActiveFlag_EOC(hadc2.Instance)) {
-                    (void)LL_ADC_REG_ReadConversionData12(hadc2.Instance);
-                }
-
-                // 仅在安全的 PWM 相位启动下一轮双 ADC 常规转换。
-                if (!__HAL_TIM_IS_TIM_COUNTING_DOWN(&htim1)) {
-                    LL_ADC_REG_StartConversion(hadc1.Instance);
-                }
-            }
+            update_bus_voltage();
         }
 
         qd4310.loop_ctrl();
