@@ -48,19 +48,18 @@ public:
      * @param driver BLDC驱动
      * @param encoder 编码器驱动
      * @param current_sensor 电流传感器
-     * @param PID_CurrentQ Q轴电流PID
-     * @param PID_CurrentD D轴电流PID
+     * @param current_bandwidth 电流环带宽,单位Hz
      * @param PID_Speed 速度PID
      * @param PID_Angle 角度PID
      */
     QD4310(const uint8_t pole_pairs, const uint16_t CtrlFrequency, const uint16_t CurrentCtrlFrequency,
            Filter& CurrentQFilter, Filter& CurrentDFilter, Filter& SpeedFilter,
            BLDC_Driver& driver, Encoder& encoder, CurrentSensor& current_sensor,
-           const PID& PID_CurrentQ, const PID& PID_CurrentD, const PID& PID_Speed, const PID& PID_Angle) :
+           const float current_bandwidth, const PID& PID_Speed, const PID& PID_Angle) :
         QDriveExt(pole_pairs, CtrlFrequency, CurrentCtrlFrequency,
                   CurrentQFilter, CurrentDFilter, SpeedFilter,
                   driver, encoder, current_sensor,
-                  PID_CurrentQ, PID_CurrentD, PID_Speed, PID_Angle) {}
+                  current_bandwidth, PID_Speed, PID_Angle) {}
 
     bool start();
     CalibrationStatus calibrate();

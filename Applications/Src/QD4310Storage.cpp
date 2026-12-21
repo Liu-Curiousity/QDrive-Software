@@ -23,6 +23,7 @@ namespace {
     constexpr float MOTOR_TEMPERATURE = 0.0f;
 
     enum Address : uint16_t {
+        CurrentBandwidth,
         SpeedKp, SpeedKi, SpeedKd, SpeedIntegralLimit,
         AngleKp, AngleKi, AngleKd, AngleIntegralLimit,
         CurrentFilterCutoff, SpeedFilterCutoff,
@@ -33,7 +34,7 @@ namespace {
         UVPThreshold, OVPThreshold, OTPThreshold,
         ProductId = 0x1000, SoftwareVersion, HardwareVersion, BootloaderVersion,
         PolePairs, GearRatio, MotorKv, MotorWeight, Inertia,
-        PhaseInductance, PhaseResistance, TorqueConstant,
+        LineInductance, LineResistance, TorqueConstant,
         CurrentOffsetU, CurrentOffsetV, CurrentOffsetW,
         BusVoltage, BoardTemperature, MotorTemperature,
     };
@@ -59,8 +60,8 @@ namespace {
         float iu_offset;
         float iv_offset;
         float iw_offset;
-        float phase_resistance;
-        float phase_inductance;
+        float line_resistance;
+        float line_inductance;
         uint32_t encoder_direction;
     };
 
@@ -96,6 +97,11 @@ namespace {
 
 struct QD4310Storage::ParameterTable {
     static void write_value(const Parameter& parameter, const uint32_t value) {
+        // 几种特殊处理
+        if (parameter.address == CurrentBandwidth) {
+            qd4310.set_current_bandwidth(std::bit_cast<float>(value));
+            return;
+        }
         if (parameter.address == SpeedIntegralLimit || parameter.address == AngleIntegralLimit) {
             const float limit = std::bit_cast<float>(value);
             auto& pid = parameter.address == SpeedIntegralLimit ? qd4310.pid_speed : qd4310.pid_angle;
@@ -116,6 +122,7 @@ struct QD4310Storage::ParameterTable {
 
     static constexpr Parameter PARAMETERS[] = {
         // 地址、编码、可写、值、默认值、最小值、最大值
+        {CurrentBandwidth,      Encoding::Float32,  true,   &qd4310.current_bandwidth,              FOC_CURRENT_BANDWIDTH,      1,          MAX_FILTER_CUTOFF},
         {SpeedKp,               Encoding::Float32,  true,   &qd4310.pid_speed.kp,                   FOC_SPEED_KP,               -INFINITY,  INFINITY},
         {SpeedKi,               Encoding::Float32,  true,   &qd4310.pid_speed.ki,                   FOC_SPEED_KI,               -INFINITY,  INFINITY},
         {SpeedKd,               Encoding::Float32,  true,   &qd4310.pid_speed.kd,                   FOC_SPEED_KD,               -INFINITY,  INFINITY},
@@ -124,10 +131,10 @@ struct QD4310Storage::ParameterTable {
         {AngleKi,               Encoding::Float32,  true,   &qd4310.pid_angle.ki,                   FOC_ANGLE_KI,               -INFINITY,  INFINITY},
         {AngleKd,               Encoding::Float32,  true,   &qd4310.pid_angle.kd,                   FOC_ANGLE_KD,               -INFINITY,  INFINITY},
         {AngleIntegralLimit,    Encoding::Float32,  true,   &qd4310.pid_angle.sum_error_limit_p,    FOC_ANGLE_INTEGRAL_LIMIT,   0,          INFINITY},
-        {CurrentFilterCutoff,   Encoding::Float32,  true,   &config.current_filter_cutoff,          FOC_CURRENT_FILTER_CUTOFF,  1, MAX_FILTER_CUTOFF},
-        {SpeedFilterCutoff,     Encoding::Float32,  true,   &config.speed_filter_cutoff,            FOC_SPEED_FILTER_CUTOFF,    1, MAX_FILTER_CUTOFF},
-        {SpeedLimit,            Encoding::Float32,  true,   &qd4310.max_speed,                      FOC_MAX_SPEED,              0,          INFINITY},
+        {CurrentFilterCutoff,   Encoding::Float32,  true,   &config.current_filter_cutoff,          FOC_CURRENT_FILTER_CUTOFF,  1,          MAX_FILTER_CUTOFF},
+        {SpeedFilterCutoff,     Encoding::Float32,  true,   &config.speed_filter_cutoff,            FOC_SPEED_FILTER_CUTOFF,    1,          MAX_FILTER_CUTOFF},
         {CurrentLimit,          Encoding::Float32,  true,   &qd4310.max_current,                    FOC_MAX_CURRENT,            0,          INFINITY},
+        {SpeedLimit,            Encoding::Float32,  true,   &qd4310.max_speed,                      FOC_MAX_SPEED,              0,          INFINITY},
         {Timeout,               Encoding::Float32,  true,   &qd4310.timeout,                        0,                          0,          INFINITY},
         {NodeId,                Encoding::Uint32,   true,   &config.id,                             0,                          0,          UINT8_MAX},
         {CanBaudrate,           Encoding::Uint32,   true,   &config.can_baudrate,                   CanTiming::MAX_BAUDRATE, CanTiming::MIN_BAUDRATE, CanTiming::MAX_BAUDRATE},
@@ -151,8 +158,8 @@ struct QD4310Storage::ParameterTable {
         {MotorKv,               Encoding::Float32,  false,  &FOC_KV                 },
         {MotorWeight,           Encoding::Float32,  false,  &FOC_MOTOR_WEIGHT       },
         {Inertia,               Encoding::Float32,  false,  &FOC_INERTIA            },
-        {PhaseInductance,       Encoding::Float32,  false,  &FOC_PHASE_INDUCTANCE   },
-        {PhaseResistance,       Encoding::Float32,  false,  &FOC_PHASE_RESISTANCE   },
+        {LineInductance,        Encoding::Float32,  false,  &FOC_LINE_INDUCTANCE    },
+        {LineResistance,        Encoding::Float32,  false,  &FOC_LINE_RESISTANCE    },
         {TorqueConstant,        Encoding::Float32,  false,  &FOC_TORQUE_CONSTANT    },
         {CurrentOffsetU,        Encoding::Float32,  false,  &qd4310.iu_offset       },
         {CurrentOffsetV,        Encoding::Float32,  false,  &qd4310.iv_offset       },
@@ -206,8 +213,8 @@ void QD4310Storage::load_parameters() {
         qd4310.iu_offset = calibration.iu_offset;
         qd4310.iv_offset = calibration.iv_offset;
         qd4310.iw_offset = calibration.iw_offset;
-        qd4310.phase_resistance = calibration.phase_resistance;
-        qd4310.phase_inductance = calibration.phase_inductance;
+        qd4310.line_resistance = calibration.line_resistance;
+        qd4310.line_inductance = calibration.line_inductance;
         qd4310.encoder_direction = calibration.encoder_direction;
         qd4310.calibrated = true;
     }
@@ -254,7 +261,7 @@ void QD4310Storage::restore_parameters() {
 bool QD4310Storage::store_calibration(const QD4310& motor) {
     const BaseCalibration calibration{
         motor.zero_electric_angle, motor.iu_offset, motor.iv_offset, motor.iw_offset,
-        motor.phase_resistance, motor.phase_inductance, motor.encoder_direction
+        motor.line_resistance, motor.line_inductance, motor.encoder_direction
     };
     return store_record(BASE_CALIBRATION_ADDRESS, &calibration, sizeof(calibration));
 }

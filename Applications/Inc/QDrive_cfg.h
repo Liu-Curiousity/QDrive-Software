@@ -35,7 +35,7 @@ inline auto QDRIVE_DELAY_MS(const uint32_t ms) {
 
 using QDRIVE_IRQ_MUTEX = irqMutex;
 
-inline constexpr uint32_t FOC_SOFTWARE_VERSION   = 0x0006'05'00u;   // 软件版本
+inline constexpr uint32_t FOC_SOFTWARE_VERSION   = 0x0006'05'01u;   // 软件版本
 inline constexpr uint32_t FOC_BOOTLOADER_VERSION = 0x0000'00'00u;   // Bootloader版本
 inline constexpr uint32_t FOC_PRODUCT_ID         = 4310u << 16;     // 产品ID
 
@@ -44,8 +44,8 @@ inline constexpr float FOC_KV                 = 33.0f;  // KV值,单位rpm/V
 inline constexpr uint32_t FOC_POLE_PAIRS      = 14;     // 极对数
 inline constexpr float FOC_MOTOR_WEIGHT       = 127.0f; // 电机重量,单位g
 inline constexpr float FOC_INERTIA            = 202.0f; // 转动惯量,单位g·cm²
-inline constexpr float FOC_PHASE_INDUCTANCE   = 4.74f;  // 相电感,单位mH
-inline constexpr float FOC_PHASE_RESISTANCE   = 10.9f;  // 相电阻,单位Ω
+inline constexpr float FOC_LINE_INDUCTANCE    = 4.74f;  // 线电感,单位mH
+inline constexpr float FOC_LINE_RESISTANCE    = 10.9f;  // 线电阻,单位Ω
 inline constexpr float FOC_TORQUE_CONSTANT    = 0.172f;  // 转矩常数,单位Nm/A
 inline constexpr float FOC_GEAR_RATIO         = 1.0f;   // 电机转数与输出转数之比
 
@@ -58,9 +58,7 @@ inline constexpr float FOC_OVERTEMPERATURE  = 100.0f;   // 默认过温保护阈
 /*==========================配置参数==========================*/
 inline constexpr float FOC_MAX_SPEED  = 100.0f;     // 最大转速,单位rad/s
 
-inline constexpr float FOC_CURRENT_KP = 8.7f;
-inline constexpr float FOC_CURRENT_KI = 17000.0f;
-inline constexpr float FOC_CURRENT_KD = 0.0f;
+inline constexpr float FOC_CURRENT_BANDWIDTH = 300.0f; // 电流环带宽,单位Hz
 inline constexpr float FOC_SPEED_KP   = 0.0085f;
 inline constexpr float FOC_SPEED_KI   = 0.5f;
 inline constexpr float FOC_SPEED_KD   = 0.0f;
