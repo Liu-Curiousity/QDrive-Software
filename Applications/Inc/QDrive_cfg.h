@@ -35,7 +35,7 @@ inline auto QDRIVE_DELAY_MS(const uint32_t ms) {
 
 using QDRIVE_IRQ_MUTEX = irqMutex;
 
-inline constexpr uint32_t FOC_SOFTWARE_VERSION   = 0x0006'05'01u;   // 软件版本
+inline constexpr uint32_t FOC_SOFTWARE_VERSION   = 0x0006'05'02u;   // 软件版本
 inline constexpr uint32_t FOC_BOOTLOADER_VERSION = 0x0000'00'00u;   // Bootloader版本
 inline constexpr uint32_t FOC_PRODUCT_ID         = 4310u << 16;     // 产品ID
 

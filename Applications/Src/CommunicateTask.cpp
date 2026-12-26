@@ -140,10 +140,11 @@ static uint8_t frame_crc(const uint8_t *frame) {
     return CRC8(frame, UART_FRAME_SIZE - 1, 0x07, 0x00, 0x00, false, false);
 }
 
-static void enqueue_uart_frame(const uint8_t *frame, const PlugType plug, BaseType_t& task_woken) {
+static bool enqueue_uart_frame(const uint8_t *frame, const PlugType plug, BaseType_t& task_woken) {
     const auto id = read_u16(frame);
-    if (is_request_id(id) && frame_crc(frame) == frame[UART_FRAME_SIZE - 1])
-        enqueue_request(id, plug, frame + UART_ID_SIZE, task_woken);
+    if (!is_request_id(id) || frame_crc(frame) != frame[UART_FRAME_SIZE - 1]) return false;
+    enqueue_request(id, plug, frame + UART_ID_SIZE, task_woken);
+    return true;
 }
 
 static void encode_uart_frame(uint8_t *frame, const uint16_t id, const uint8_t *data) {
@@ -441,9 +442,16 @@ void CDC_Receive_FS_Callback(uint8_t *Buf, uint32_t *Len) {
     BaseType_t xHigherPriorityTaskWoken = pdFALSE;
     for (uint32_t i = 0; i < *Len; ++i) {
         CDC_RxFrame[cdc_rx_size++] = Buf[i];
-        if (cdc_rx_size == UART_FRAME_SIZE) {
-            enqueue_uart_frame(CDC_RxFrame, PlugType::CDC, xHigherPriorityTaskWoken);
+        if (cdc_rx_size < UART_FRAME_SIZE) continue;
+
+        if (enqueue_uart_frame(CDC_RxFrame, PlugType::CDC, xHigherPriorityTaskWoken)) {
             cdc_rx_size = 0;
+        } else {
+            // 控制帧和管理帧的首字节都是电机 ID，保留可能跨包的下一帧。
+            const auto frame_end = CDC_RxFrame + UART_FRAME_SIZE;
+            const auto next_frame = find(CDC_RxFrame + 1, frame_end, qd4310.get_id());
+            cdc_rx_size = frame_end - next_frame;
+            move(next_frame, frame_end, CDC_RxFrame);
         }
     }
     portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
